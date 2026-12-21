@@ -3,6 +3,8 @@
 /generated-v4/
 /game_root/
 /shaders/
+/GAMEFILES-SW1/
+/SHADERCACHE/
 *.xex
 *.xexp
 *.iso
@@ -11,6 +13,8 @@
 /out/
 /build/
 /.local/
+# Written by tools/switch2/build.py (paths of this machine).
+/config/rexglue/fh1_manifest.local.toml
 # devkitPro build outputs of the Switch tools.
 /tools/switch/*/build/
 /tools/switch/*/romfs/

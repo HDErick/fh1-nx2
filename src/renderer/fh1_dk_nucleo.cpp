@@ -233,6 +233,12 @@ void Dispositivo::EsperarInactiva() {
 }
 
 int Dispositivo::Adquirir(DkSwapchain cadena) {
+#if defined(__SWITCH2__)
+  // drako3d hands images out through VI2, and its acquire changes the state its present uses: one lock for both.
+  std::lock_guard<std::mutex> cerrojo(candado_);
+  ComprobarCola("acquiring a swapchain image");
+  return dkQueueAcquireImage(cola_, cadena);
+#else
   // The acquire may wait for the window to give an image back: without the queue lock, so the ring thread can keep
   // submitting; only the GPU wait for that image goes into the queue.
   int imagen = 0;
@@ -242,6 +248,7 @@ int Dispositivo::Adquirir(DkSwapchain cadena) {
   ComprobarCola("waiting for a swapchain image");
   dkQueueWaitFence(cola_, &valla);
   return imagen;
+#endif
 }
 
 void Dispositivo::Presentar(DkSwapchain cadena, int imagen) {
@@ -868,7 +875,12 @@ void Presentacion::Crear(Dispositivo& disp, uint32_t ancho, uint32_t alto, uint3
   lm.dimensions[1] = alto;
   DkImageLayout disposicion;
   dkImageLayoutInitialize(&disposicion, &lm);
+#if defined(__SWITCH2__)
+  // Each image is registered with the display by itself, by pages.
+  const uint32_t alineacion = std::max<uint32_t>(dkImageLayoutGetAlignment(&disposicion), DK_MEMBLOCK_ALIGNMENT);
+#else
   const uint32_t alineacion = dkImageLayoutGetAlignment(&disposicion);
+#endif
   const uint32_t bytes = Alinear(uint32_t(dkImageLayoutGetSize(&disposicion)), alineacion);
   Registro("[dk] creating the swapchain: %u RGBA8 images of %ux%u", kImagenes, ancho, alto);
   memoria_ = disp.CrearBloque(kImagenes * bytes, DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image,
@@ -879,7 +891,13 @@ void Presentacion::Crear(Dispositivo& disp, uint32_t ancho, uint32_t alto, uint3
     imagenes[i] = &imagenes_[i];
   }
   cadena_ = disp.CrearCadena(ventana_, imagenes, kImagenes);
+#if defined(__SWITCH2__)
+  // Every refresh, with a variable refresh rate where the screen has one (a swap interval would turn that off).
+  const Result vrr = nwindowSetFrameRates(ventana_, 0, 0, true);
+  Registro("[dk] variable refresh rate requested: 0x%X", vrr);
+#else
   dkSwapchainSetSwapInterval(cadena_, intervalo);
+#endif
 }
 
 void Presentacion::Destruir() {
@@ -902,9 +920,15 @@ int Presentacion::Adquirir() { return disp_->Adquirir(cadena_); }
 void Presentacion::Presentar(int imagen) { disp_->Presentar(cadena_, imagen); }
 
 void TamanoDePantalla(uint32_t& ancho, uint32_t& alto) {
+#if defined(__SWITCH2__)
+  // The console's own screen is 1920x1080 too.
+  ancho = 1920;
+  alto = 1080;
+#else
   const bool sobremesa = appletGetOperationMode() == AppletOperationMode_Console;
   ancho = sobremesa ? 1920 : 1280;
   alto = sobremesa ? 1080 : 720;
+#endif
 }
 
 }  // namespace fh1::deko

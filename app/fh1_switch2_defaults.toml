@@ -1,0 +1,16 @@
+# FH1-nx2: what the Switch 2 build sets differently from fh1_switch_defaults.toml. CMake replaces the lines of these keys
+# there (app/CMakeLists.txt); the player's fh1nx.toml still overrides any of them.
+
+# Memory is not write-watched: the Switch 2 port has no recoverable CPU faults. A compiled display list is compared with
+# its words at every run instead.
+gpu_d3d_list_watch = 0
+gpu_d3d_shader_cache = 0
+
+# The Switch 1's clock, SaltyNX and core 3 (system core) handling have nothing to act on here.
+switch_system_core = 0
+switch_system_core_guest_entry = 0
+fh1_switch_saltynx = false
+fh1_switch_relojes_reverse = false
+
+# drako3d has the calls, but the tile sizes were measured for Maxwell's 256 KB L2.
+fh1_dk_tiled_cache = false

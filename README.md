@@ -1,3 +1,16 @@
+# fh1-nx2: an unofficial Switch 2 version of FH1-nx
+
+This is a **modified version** of FH1-nx that adds a native Nintendo Switch 2 build (drako3d renderer, shaders compiled
+for the Switch 2's GPU, built on Windows without WSL). It isn't an official FH1-nx release and the FH1-nx authors don't
+support it. **It hasn't run on a console yet.** See [docs/switch2.md](docs/switch2.md) for how it differs, how to build it
+and what has been checked. There are no downloads: the program is made from your own copy of the game.
+
+Based on FH1-nx (https://github.com/KazekiKitten/fh1-nx), licensed under the GNU GPL v3.
+
+Everything below is FH1-nx's own README, about the original Switch version.
+
+---
+
 # FH1-nx
  ![Banner](Banner2.png)
 

@@ -400,7 +400,15 @@ DkImageView VistaCompleta(const DkImage& imagen) {
   return v;
 }
 
-std::filesystem::path RutaCache() { return rex::filesystem::GetExecutableFolder() / "cache" / "fh1_dksh.bin"; }
+// The Switch 2's shaders are other code: other names, so one card can serve both consoles.
+#if defined(__SWITCH2__)
+constexpr const char* kCachePropia = "fh1_dksh_sw2.bin";
+constexpr const char* kCacheDelPc = "shadercache_dksh_sw2.bin";
+#else
+constexpr const char* kCachePropia = "fh1_dksh.bin";
+constexpr const char* kCacheDelPc = "shadercache_dksh.bin";
+#endif
+std::filesystem::path RutaCache() { return rex::filesystem::GetExecutableFolder() / "cache" / kCachePropia; }
 
 // ---- The output pass's shaders (GLSL for uam). The same work as the Vulkan path's fh1_salida_rampa_gamma.frag
 // (see it for the reasons): a full-screen triangle, the source's texel, and the game's ramp.
@@ -915,14 +923,19 @@ RenderDk::RenderDk(deko::BaseDeko3d& proveedor, rex::memory::Memory* memoria, co
   const std::filesystem::path antigua = RutaCache().parent_path() / "nfsmw_dksh.bin";
   {
     std::error_code error;
-    if (!std::filesystem::exists(RutaCache(), error) && std::filesystem::exists(antigua, error)) {
+#if defined(__SWITCH2__)
+    const bool renombrar = false;  // that cache is the Switch 1's
+#else
+    const bool renombrar = true;
+#endif
+    if (renombrar && !std::filesystem::exists(RutaCache(), error) && std::filesystem::exists(antigua, error)) {
       std::filesystem::rename(antigua, RutaCache(), error);
       REXLOG_INFO("[deko3d] DKSH cache {} renamed to {}{}", antigua.filename().string(), RutaCache().filename().string(),
                   error ? " (failed: " + error.message() + ")" : "");
     }
   }
   for (const std::filesystem::path& ruta :
-       {RutaCache(), antigua, rex::filesystem::GetExecutableFolder() / "shadercache_dksh.bin"}) {
+       {RutaCache(), antigua, rex::filesystem::GetExecutableFolder() / kCacheDelPc}) {
     std::ifstream f(ruta, std::ios::binary | std::ios::ate);
     const bool es_propia = std::exchange(propia, false);
     if (!f) {

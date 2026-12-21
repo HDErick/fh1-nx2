@@ -13,7 +13,7 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 if(NOT REXGLUE_PLATFORM_SWITCH)
-    message(FATAL_ERROR "app/ builds the Switch NRO only (toolchain tools/switch/cmake/switch-devkitA64.cmake)")
+    message(FATAL_ERROR "app/ builds the Switch NRO only (toolchain tools/switch/cmake/switch-devkitA64.cmake, or tools/switch2/cmake/switch2-devkitA64.cmake)")
 endif()
 
 # devkitA64 GCC 16.1's early register allocation breaks the two-register table lookups of the NEON vperm helper (found
@@ -333,7 +333,25 @@ list(APPEND FH1_PINYON_SOURCES "${REXSDK_DIR}/thirdparty/crypto/sha256.cpp")
 set(FH1_RENDERER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../src/renderer")
 file(GLOB FH1_RENDERER_SOURCES CONFIGURE_DEPENDS "${FH1_RENDERER_DIR}/*.cpp")
 list(FILTER FH1_RENDERER_SOURCES EXCLUDE REGEX "/fh1_dk_glsl\\.cpp$")
-set(FH1_UAM_LIBRARY "${CMAKE_CURRENT_SOURCE_DIR}/../out/switch/uam/libuamlib.a" CACHE FILEPATH "uam for the Switch")
+if(REXGLUE_PLATFORM_SWITCH2)
+    # The Switch 2: drako3d is deko3d's API for its GPU, and uam2rt (the Switch 2 Mesa SDK's) compiles the GLSL
+    # (src/renderer/fh1_dk_uam2.cpp).
+    set(FH1_DRAKO3D_INCLUDE "" CACHE PATH "Folder of drako3d.h")
+    set(FH1_DRAKO3D_LIBRARY "" CACHE FILEPATH "libdrako3d.a, of the same drako3d as the header")
+    set(FH1_UAM2RT_DIR "" CACHE PATH "The prefix with include/uam2rt.h and lib/libuam2rt.a")
+    foreach(_f "${FH1_DRAKO3D_INCLUDE}/drako3d.h" "${FH1_DRAKO3D_LIBRARY}" "${FH1_UAM2RT_DIR}/include/uam2rt.h"
+               "${FH1_UAM2RT_DIR}/lib/libuam2rt.a")
+        if(NOT EXISTS "${_f}")
+            message(FATAL_ERROR "Switch 2: ${_f} not found (FH1_DRAKO3D_INCLUDE, FH1_DRAKO3D_LIBRARY, FH1_UAM2RT_DIR)")
+        endif()
+    endforeach()
+    set(FH1_GPU_LIBRARIES "${FH1_UAM2RT_DIR}/lib/libuam2rt.a" "${FH1_DRAKO3D_LIBRARY}" zstd z)
+    set(FH1_GPU_INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/../tools/switch2/include" "${FH1_DRAKO3D_INCLUDE}")
+else()
+    set(FH1_UAM_LIBRARY "${CMAKE_CURRENT_SOURCE_DIR}/../out/switch/uam/libuamlib.a" CACHE FILEPATH "uam for the Switch")
+    set(FH1_GPU_LIBRARIES "${FH1_UAM_LIBRARY}" deko3d)
+    set(FH1_GPU_INCLUDES)
+endif()
 
 # Ports 731-733 / 750 (renut-ultimate): lsfg-deko3d runtime library (GPL-3.0-or-later) for LSFG 2x frame generation.
 set(FH1_LSFG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/lsfg-deko3d")
@@ -352,6 +370,7 @@ add_library(lsfg_deko3d STATIC
     "${FH1_LSFG_DIR}/src/shader_set.cpp"
     "${FH1_LSFG_DIR}/src/spirv_module.cpp")
 target_include_directories(lsfg_deko3d PUBLIC "${FH1_LSFG_DIR}/include")
+target_include_directories(lsfg_deko3d BEFORE PRIVATE ${FH1_GPU_INCLUDES})
 target_compile_features(lsfg_deko3d PUBLIC cxx_std_20)
 
 # Forza Live multiplayer suite (Phases 1-4): networking, Ed25519 signing, LSP title services,
@@ -469,12 +488,17 @@ if(NOT FH1_TITLE_UPDATE_V4)
 endif()
 target_include_directories(${FH1_TARGET} PRIVATE src "${PINYON_SHIFT_DIR}/src" "${PINYON_SHIFT_DIR}/include" "${REXSDK_DIR}"
                            "${FH1_GENERATED_ROOT}/default" "${REXSDK_DIR}/thirdparty/imgui")
-target_compile_definitions(${FH1_TARGET} PRIVATE PINYON_SHIFT_CPU_BASELINE="armv8-a" PINYON_SHIFT_VERSION="fh1-nx")
+target_compile_definitions(${FH1_TARGET} PRIVATE PINYON_SHIFT_CPU_BASELINE="$<IF:$<BOOL:${REXGLUE_PLATFORM_SWITCH2}>,cortex-a78c,armv8-a>" PINYON_SHIFT_VERSION="fh1-nx")
 if(FH1_TITLE_UPDATE_V4)
     target_compile_definitions(${FH1_TARGET} PRIVATE PINYON_SHIFT_TITLE_UPDATE_V4=1)
 endif()
 target_include_directories(${FH1_TARGET} PRIVATE "${FH1_RENDERER_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/uam")
-target_link_libraries(${FH1_TARGET} PRIVATE "${FH1_UAM_LIBRARY}" lsfg_deko3d deko3d)
+target_include_directories(${FH1_TARGET} BEFORE PRIVATE ${FH1_GPU_INCLUDES})
+if(REXGLUE_PLATFORM_SWITCH2)
+    # SYSTEM, so after every other folder: Mesa's Vulkan headers are in it too, and the SDK has its own.
+    target_include_directories(${FH1_TARGET} SYSTEM PRIVATE "${FH1_UAM2RT_DIR}/include")
+endif()
+target_link_libraries(${FH1_TARGET} PRIVATE lsfg_deko3d ${FH1_GPU_LIBRARIES})
 target_link_libraries(${FH1_TARGET} PRIVATE fh1nx_recomp rex::runtime)
 if(NOT FH1_TITLE_UPDATE_V4)
     target_link_libraries(${FH1_TARGET} PRIVATE libavcodec)  # the movies: fh1_video_wmv3.cpp
@@ -500,7 +524,7 @@ foreach(_facade IN ITEMS SpeechFacade:fh1nx_speech XMediaFacade:fh1nx_xmedia)
                       "${_object}.tmp" ${_visibles})
     endif()
     add_custom_command(OUTPUT "${_object}"
-        COMMAND "${_switch_bin}/aarch64-none-elf-ld" -r --force-group-allocation -o "${_object}.tmp"
+        COMMAND "${_switch_bin}/aarch64-none-elf-ld${CMAKE_HOST_EXECUTABLE_SUFFIX}" -r --force-group-allocation -o "${_object}.tmp"
                 --whole-archive $<TARGET_FILE:${_lib}> --no-whole-archive
         ${_visibles}
         COMMAND "${CMAKE_OBJCOPY}" --localize-hidden
@@ -522,6 +546,17 @@ else()
     set(_fh1_defaults_toml "${CMAKE_CURRENT_SOURCE_DIR}/fh1_switch_defaults.toml")
 endif()
 file(READ "${_fh1_defaults_toml}" FH1_BUILTIN_CONFIG)
+if(REXGLUE_PLATFORM_SWITCH2)
+    # fh1_switch2_defaults.toml's keys replace the same ones (the SDK reads one table: a key twice is an error).
+    set(_fh1_sw2_toml "${CMAKE_CURRENT_SOURCE_DIR}/fh1_switch2_defaults.toml")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_fh1_sw2_toml}")
+    file(STRINGS "${_fh1_sw2_toml}" _fh1_sw2_lines REGEX "^[a-z0-9_]+ = ")
+    foreach(_line IN LISTS _fh1_sw2_lines)
+        string(REGEX MATCH "^[a-z0-9_]+" _key "${_line}")
+        string(REGEX REPLACE "\n${_key} = [^\n]*" "" FH1_BUILTIN_CONFIG "${FH1_BUILTIN_CONFIG}")
+        string(APPEND FH1_BUILTIN_CONFIG "${_line}\n")
+    endforeach()
+endif()
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/fh1_switch.toml" FH1_PLAYER_CONFIG)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${_fh1_defaults_toml}" "${CMAKE_CURRENT_SOURCE_DIR}/fh1_switch.toml")
@@ -620,8 +655,16 @@ if(FH1_TITLE_UPDATE_V4)
 else()
     set(_fh1_nro_name "Forza Horizon 1")
 endif()
+set(_fh1_nro_author "KazekiKitten")
+set(_fh1_nro_version "0.2.0")
+if(REXGLUE_PLATFORM_SWITCH2)
+    # A modified version, not the project's own release (NOTICE, TRADEMARK).
+    string(APPEND _fh1_nro_name " (unofficial Switch 2 build)")
+    set(_fh1_nro_author "Based on FH1-nx by KazekiKitten")
+    string(APPEND _fh1_nro_version "-nx2")
+endif()
 rexglue_switch_add_nro(${FH1_TARGET}
     NAME "${_fh1_nro_name}"
-    AUTHOR "KazekiKitten"
-    VERSION "0.2.0"
+    AUTHOR "${_fh1_nro_author}"
+    VERSION "${_fh1_nro_version}"
     ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg")
