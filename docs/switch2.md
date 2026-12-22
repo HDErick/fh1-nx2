@@ -19,6 +19,7 @@ Based on FH1-nx (https://github.com/KazekiKitten/fh1-nx), licensed under the GNU
 | Guest memory | the 360's mirrored windows are mappings of the same memory | one copy; the mirrored addresses are folded onto it |
 | Write watches | page faults | none (`gpu_d3d_list_watch = 0`): display lists are compared at each run |
 | Output | 720p or 1080p | 1080p |
+| Resolution of the game | 1280x720, dynamic down to 960x540 | 1280x720; dynamic resolution is off by default, so the game's motion blur is on |
 
 **Guest memory.** Homebrew on the Switch 2 can't map the same memory twice, nor resume after a CPU fault. The Xbox 360's
 physical memory is visible at 0xA0000000, 0xC0000000 and 0xE0000000 (the last one 4 KB ahead); here only the first
@@ -81,7 +82,7 @@ code generator writes, on the emulated CPU.
 
 Copy `out/switch2/sdmc/switch/fh1-nx2` to `sdmc:/switch/`, and your extracted game to its `game_root/`. Start the homebrew
 menu with full memory (hold R while a game starts): the program needs far more than the album's share. The folder is the
-program's own: settings (`fh1nx.toml`), log (`fh1nx.log`) and caches are written in it.
+program's own: settings (`fh1nx.toml`), logs (`logs/fh1nx_NNN.log`) and caches are written in it.
 
 ## State
 
@@ -95,7 +96,7 @@ Checked on the PC:
   (`tools/switch2/tests/run_ppc_forms_test.py`).
 
 Not checked, because it needs a console: that it starts, that it draws the right picture, sound, input, speed and
-memory use. The first things to look at in `fh1nx.log` if it doesn't start are the guest memory block (3 GB of the heap in
+memory use. The first things to look at in the newest `logs/fh1nx_NNN.log` if it doesn't start are the guest memory block (3 GB of the heap in
 one piece) and drako3d's device creation.
 
 Not in this build: frame generation (its shaders are Maxwell's), the tiled cache (its sizes were measured for Maxwell),
