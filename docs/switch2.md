@@ -19,7 +19,7 @@ Based on FH1-nx (https://github.com/KazekiKitten/fh1-nx), licensed under the GNU
 | Guest memory | the 360's mirrored windows are mappings of the same memory | one copy; the mirrored addresses are folded onto it |
 | Write watches | page faults | none (`gpu_d3d_list_watch = 0`): display lists are compared at each run |
 | Output | 720p or 1080p | 1080p |
-| Resolution of the game | 1280x720, dynamic down to 960x540 | 1280x720; dynamic resolution is off by default, so the game's motion blur is on |
+| Resolution of the game | 1280x720, dynamic down to 960x540 | 1280x720; dynamic resolution and the game's motion blur are off by default |
 
 **Guest memory.** Homebrew on the Switch 2 can't map the same memory twice, nor resume after a CPU fault. The Xbox 360's
 physical memory is visible at 0xA0000000, 0xC0000000 and 0xE0000000 (the last one 4 KB ahead); here only the first
@@ -95,9 +95,10 @@ Checked on the PC:
 - the added SDK helpers give the same results as the forms they replace, on an emulated CPU
   (`tools/switch2/tests/run_ppc_forms_test.py`).
 
-Not checked, because it needs a console: that it starts, that it draws the right picture, sound, input, speed and
-memory use. The first things to look at in the newest `logs/fh1nx_NNN.log` if it doesn't start are the guest memory block (3 GB of the heap in
-one piece) and drako3d's device creation.
+On a console (2026-12-22): it starts, plays and draws. The first run had a black picture: the renderer asked newlib's heap
+(`sbrk`, `mallinfo`) for room before making an image, and on the Switch 2 malloc is libounce's, which those say nothing
+of. Not looked at closely yet: glitches, long sessions, speed in heavy races. The newest `logs/fh1nx_NNN.log` has the
+frame times and any error.
 
 Not in this build: frame generation (its shaders are Maxwell's), the tiled cache (its sizes were measured for Maxwell),
 the Switch 1's clock and SaltyNX handling, and link-time and profile-guided optimisation (`-D FH1_LTO=ON` is there, not

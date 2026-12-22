@@ -876,7 +876,7 @@ index 00000000..fb75b21f
 +
 +}  // namespace rex::memory
 diff --git a/src/core/threading_switch.cpp b/src/core/threading_switch.cpp
-index 840fdd84..b428acc8 100644
+index 840fdd84..068b4dc8 100644
 --- a/src/core/threading_switch.cpp
 +++ b/src/core/threading_switch.cpp
 @@ -67,6 +67,18 @@ REXCVAR_DEFINE_STRING(switch_forwarder_program_id, "", "Switch",
@@ -934,7 +934,24 @@ index 840fdd84..b428acc8 100644
    if (m == 0 || preferred < 0 || !(m & (u64(1) << preferred))) {
      return false;
    }
-@@ -427,12 +439,14 @@ void RexSwitchDescribeThreadFailure(size_t stack_size, char* out, size_t out_len
+@@ -417,9 +429,16 @@ void RexSwitchDescribeThreadFailure(size_t stack_size, char* out, size_t out_len
+   void* probe = memalign(0x1000, block);
+   const bool heap_ok = probe != nullptr;
+   free(probe);
++#if REX_PLATFORM_SWITCH2
++  // mimalloc: mallinfo is all zeros there.
++  struct mallinfo mi = {};
++  const size_t heap_total = heapGetTotalSize(), heap_free = heapGetFreeSize();
++#else
+   const struct mallinfo mi = mallinfo();
+   // With a loader (hbloader) the heap is the loader's, whatever __nx_heap_size says.
+   const size_t heap_total = envHasHeapOverride() ? size_t(envGetHeapOverrideSize()) : __nx_heap_size;
++  const size_t heap_free = size_t(mi.fordblks);
++#endif
+   // 2. Room for the stack's mirror in the stack region (then svcMapMemory).
+   virtmemLock();
+   void* const mirror = virtmemFindStack(block, 0x4000);
+@@ -427,17 +446,19 @@ void RexSwitchDescribeThreadFailure(size_t stack_size, char* out, size_t out_len
    // 3. A kernel thread slot (svcCreateThread).
    s64 threads_now = -1;
    s64 threads_cap = -1;
@@ -949,7 +966,13 @@ index 840fdd84..b428acc8 100644
    snprintf(out, out_len,
             "heap %s a %zu KB block (heap %zu MB, arena %zu MB, in use %zu MB, free %zu MB in %zu chunks); "
             "stack region %s; kernel threads %lld of %lld",
-@@ -455,7 +469,7 @@ void RexSwitchDescribeThreadFailure(size_t stack_size, char* out, size_t out_len
+            heap_ok ? "has" : "has NO", block >> 10, heap_total >> 20, size_t(mi.arena) >> 20,
+-           size_t(mi.uordblks) >> 20, size_t(mi.fordblks) >> 20, size_t(mi.ordblks),
++           size_t(mi.uordblks) >> 20, heap_free >> 20, size_t(mi.ordblks),
+            mirror != nullptr ? "has room" : "is FULL", (long long)threads_now, (long long)threads_cap);
+ }
+ 
+@@ -455,7 +476,7 @@ void RexSwitchDescribeThreadFailure(size_t stack_size, char* out, size_t out_len
   */
  namespace {
  std::atomic<int> g_sys_state{0};  // 0: not read yet, 1: read
@@ -958,7 +981,7 @@ index 840fdd84..b428acc8 100644
  std::atomic<int> g_system_core{-1};     // 3 when granted and switch_system_core >= 1
  std::atomic<int> g_system_mode{0};
  std::atomic<unsigned> g_strip_mask{0};  // bits taken out of multi-core masks
-@@ -464,11 +478,15 @@ std::mutex g_sys_mutex;
+@@ -464,11 +485,15 @@ std::mutex g_sys_mutex;
  void ReadSystemCore(bool with_cvar) {
    u64 mask = 0;
    if (R_FAILED(svcGetInfo(&mask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0)) || mask == 0) {
@@ -976,7 +999,7 @@ index 840fdd84..b428acc8 100644
    // Before the cvars are parsed (a thread made before main): the default layout.
    const int mode = top < 0 ? 0 : (with_cvar ? int(REXCVAR_GET(switch_system_core)) : 1);
    g_process_mask.store(unsigned(mask), std::memory_order_relaxed);
-@@ -492,7 +510,7 @@ std::string g_npdm_status = "not checked";
+@@ -492,7 +517,7 @@ std::string g_npdm_status = "not checked";
  struct IdleSample {
    std::atomic<u64> idle{0}, at{0};
  };
@@ -985,7 +1008,7 @@ index 840fdd84..b428acc8 100644
  }  // namespace
  
  Result __real_svcSetThreadCoreMask(Handle handle, s32 preferred_core, u32 affinity_mask);
-@@ -562,7 +580,7 @@ void RexSwitchSampleCoreIdle(void) {
+@@ -562,7 +587,7 @@ void RexSwitchSampleCoreIdle(void) {
    if (now - last_try.load(std::memory_order_relaxed) < armNsToTicks(100000000ull)) return;  // 100 ms
    last_try.store(now, std::memory_order_relaxed);
    const int core = int(svcGetCurrentProcessorNumber());
@@ -994,7 +1017,7 @@ index 840fdd84..b428acc8 100644
    IdleSample& s = g_idle[core];
    u64 idle = 0;
    // Only the calling thread's own core can be asked (no handle; sub-type: that core).
-@@ -596,6 +614,10 @@ static bool SphairaForwarderOfThisNro(u64 program) {
+@@ -596,6 +621,10 @@ static bool SphairaForwarderOfThisNro(u64 program) {
  }
  
  int RexSwitchEnsureForwarderNpdm(void) {
@@ -1005,7 +1028,7 @@ index 840fdd84..b428acc8 100644
    const std::string want_text = REXCVAR_GET(switch_forwarder_program_id);
    if (!REXCVAR_GET(switch_forwarder_npdm)) {
      g_npdm_status = "off (switch_forwarder_npdm)";
-@@ -655,7 +677,7 @@ void RexSwitchSystemCoreDescribe(char* out, size_t out_len) {
+@@ -655,7 +684,7 @@ void RexSwitchSystemCoreDescribe(char* out, size_t out_len) {
  }
  
  bool RexSwitchCoreIdleSample(int core, unsigned long long* idle_ticks, unsigned long long* at_ticks) {

@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 REXCVAR_DEFINE_BOOL(fh1_dk_subida_con_cache, true, "FH1",
                     "The upload ring (vertices, indices, constants) in CPU-cached memory, flushed before each submit "
@@ -48,9 +49,15 @@ namespace {
 // The room the heap has at its top for a new memory block: what sbrk can still give, O(1). deko3d makes its blocks with
 // memalign in newlib's heap and ends the process when one does not fit (renut-nx's console had 577 MB free in 170,000 small
 // pieces with no 32 MB one, and carved a region for its big blocks); this says how near that is.
+// On the Switch 2 malloc is libounce's mimalloc: sbrk, fake_heap_end and mallinfo say nothing of its heap (all read 0, and
+// no image was ever made: the first console run was a black screen, 2026-12-22).
 uint64_t SitioEnElHeap() {
+#if defined(__SWITCH2__)
+  return heapGetFreeSize();
+#else
   const char* const brk = static_cast<const char*>(sbrk(0));
   return fake_heap_end > brk ? uint64_t(fake_heap_end - brk) : 0;
+#endif
 }
 
 FuncionRegistro g_escribir = nullptr;
@@ -659,6 +666,24 @@ bool Nucleo::AnadirTrozo(uint32_t bytes) {
   // deko3d ends the process when its memalign finds no room: with the heap's top and every free piece together under what the
   // chunk needs (plus a margin for the CPU side), the creation fails softly instead (the caller skips the draw).
   const uint64_t sitio_heap = SitioEnElHeap();
+#if defined(__SWITCH2__)
+  // The allocator itself says whether the block fits (with a margin for the CPU side), not only its count of free bytes.
+  static bool sin_sitio = false;
+  void* prueba = std::aligned_alloc(DK_MEMBLOCK_ALIGNMENT, size_t(bytes) + (size_t(64) << 20));
+  asm volatile("" : "+r"(prueba));  // GCC removes an allocation that is only freed, and takes it as made
+  std::free(prueba);
+  if (!prueba) {
+    if (!std::exchange(sin_sitio, true)) {
+      Registro("[dk] the heap has no room for image chunk %zu (%u KiB; %llu MB free of %llu): images are not made (soft "
+               "failure, no abort)", sitio, bytes >> 10, (unsigned long long)(sitio_heap >> 20),
+               (unsigned long long)(heapGetTotalSize() >> 20));
+    }
+    return false;
+  }
+  sin_sitio = false;
+  Registro("[dk] heap before image chunk %zu: %llu MB free of %llu", sitio, (unsigned long long)(sitio_heap >> 20),
+           (unsigned long long)(heapGetTotalSize() >> 20));
+#else
   if (sitio_heap < uint64_t(bytes) + (uint64_t(64) << 20)) {
     const struct mallinfo mi = mallinfo();  // under malloc's lock (a few ms): only when the top is nearly gone
     const uint64_t libre_malloc = uint64_t(mi.fordblks);
@@ -675,6 +700,7 @@ bool Nucleo::AnadirTrozo(uint32_t bytes) {
   } else {
     Registro("[dk] heap before image chunk %zu: %llu MB at the top", sitio, (unsigned long long)(sitio_heap >> 20));
   }
+#endif
   char nombre[48];
   std::snprintf(nombre, sizeof(nombre), "image chunk %zu", sitio);
   Trozo t;

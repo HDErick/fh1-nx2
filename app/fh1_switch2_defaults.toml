@@ -11,9 +11,12 @@ switch_system_core = 0
 switch_system_core_guest_entry = 0
 fh1_switch_saltynx = false
 fh1_switch_relojes_reverse = false
+fh1_switch_gpu_mhz = 0
 
 # drako3d has the calls, but the tile sizes were measured for Maxwell's 256 KB L2.
 fh1_dk_tiled_cache = false
 
 # Always the game's own 1280x720. The menu (L + R + Minus) and fh1nx.toml can turn it on.
 fh1_dk_dr = false
+# With dynamic resolution off the game's motion blur would come back.
+fh1_motion_blur = false
