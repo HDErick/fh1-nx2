@@ -26,3 +26,25 @@ fh1_dk_dr = false
 fh1_upscale = "fsr_full"
 # With dynamic resolution off the game's motion blur would come back.
 fh1_motion_blur = false
+
+# The rest of the PERFORMANCE page as the Switch 2 starts with it (fh1_menu_filas.h has the rows' values).
+fh1_limite_fps = "60"
+fh1_antialiasing = "smaa"
+fh1_msaa = 0
+# REFLECTION RATE 1/2
+pinyon_shift_fh1_env_map_rate = 0.5
+# AI CAR DETAIL RELEASE
+fh1_coches_ia_lod_min = 2
+fh1_coches_lod_cerca = 8.0
+fh1_coches_lod_lejos = 13.0
+fh1_coches_lod_muy_lejos = 25.0
+# AI PHYSICS FAST
+fh1_fisica_ia_factor = 2.0
+# RACE DETAIL REDUCED
+fh1_publico_cantidad = 0.5
+fh1_publico_sprites_distancia = 0.6
+fh1_trafico_lod_distancia = 0.6
+fh1_hierba_distancia = 0.6
+fh1_fps_overlay = "off"
+# TREE SHADOWS ON
+fh1_sombras_sin_vegetacion = false
