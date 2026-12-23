@@ -18,7 +18,8 @@ Based on FH1-nx (https://github.com/KazekiKitten/fh1-nx), licensed under the GNU
 | Shader compiler on the console | uam (Maxwell) | uam2rt (Mesa's GLSL front end and NAK, Ampere), `src/renderer/fh1_dk_uam2.cpp` |
 | Shader cache files | `shadercache_dksh.bin` | `shadercache_dksh_sw2.bin`: the machine code of one GPU is nothing to the other |
 | Guest memory | the 360's mirrored windows are mappings of the same memory | one copy; the mirrored addresses are folded onto it |
-| Write watches | page faults | none (`gpu_d3d_list_watch = 0`): display lists are compared at each run |
+| Write watches | page faults | none: display lists are checked by their content hash (`gpu_d3d_list_watch = 2`) |
+| Processor cores | 3 for the game, or 4 with the forwarder; the last one shared with the system | 6 (0 to 5), none shared; the main thread runs on 0, 2 and 3 (`switch_guest_priority_entries`), core 1 is the GPU recorder's |
 | Output | 720p or 1080p | 1080p, upscaled from the game's 720p with FSR 1 (`fh1_upscale`) |
 | Frame rate | 30, 60 or no cap (a 60 Hz screen) | the same, and up to 120 with a variable refresh rate on the console's screen |
 | Resolution of the game | 1280x720, dynamic down to 960x540 | 1280x720; dynamic resolution and the game's motion blur are off by default |
@@ -44,12 +45,14 @@ says the screen's rate, and whether VRR is on, at each change (`the screen runs 
 menu's UPSCALING row) always acts; the default is `fsr_full`. On the Switch 1 it only acts under dynamic resolution. EASU
 has a second form of its arithmetic for this GPU (`EN_F32` in `fh1_dk_destinos.cpp`): plain floats, not `dk_h2op`'s halves.
 
+Between frames the game waits until its render thread is nearly done if that one runs late
+(`PinyonShiftWaitForRenderSync`). Late is measured against 60 FPS for every cap from 60 up. Against 120, which no race
+reaches, it waited in every frame, and heavy races fell from 54 to 40 FPS (console logs, 2026-12-23).
+
 **The SDK.** `patches/shiftglue-sdk-switch2.patch` is for the public
-[shiftglue-sdk](https://github.com/KazekiKitten/shiftglue-sdk) at the commit named in `tools/switch2/build.py`. Besides the
-Switch 2 platform code it has what FH1-nx's app uses and that commit lacks, written from the app's calls and the notes in
-`docs/progress.md`: the headers `fma_single.h`, `float_be.h`, `vec_batch1.h` and `vec_lane.h`, inline copies of up to 256
-bytes, and the command processor's interface for the decoder and recorder threads (shaders identified by the decoder,
-occlusion queries, fences seen before they are stored).
+[shiftglue-sdk](https://github.com/KazekiKitten/shiftglue-sdk) at the commit named in `tools/switch2/build.py`: the
+Switch 2 platform code, and the address folding in the headers that compute host addresses themselves
+(`rex/ppc/byte_loops.h`, `rex/ppc/vec_unaligned_loads.h`).
 
 ## What you need
 
@@ -87,8 +90,8 @@ step runs the Switch 2's own compiler library on the PC, in the Unicorn emulator
 variants compiled. It stops and resumes where it was. The variants specialised with values from the game's draws are
 compiled by the console the first time each is drawn, and kept.
 
-`python tools/switch2/tests/run_ppc_forms_test.py --sdk <SDK>` compares the SDK helpers this port adds with the forms the
-code generator writes, on the emulated CPU.
+`python tools/switch2/tests/run_ppc_forms_test.py --sdk <SDK>` compares the SDK's exact forms of the PowerPC
+instructions with the ones the code generator writes, on the emulated CPU, and checks the address folding in them.
 
 ## Installing
 
@@ -106,13 +109,14 @@ Checked on the PC:
   they are in (`tools/switch2/tests/check_shader_cache.cpp`);
 - the output pass's shaders, which the console compiles itself, compile too
   (`tools/switch2/tests/check_output_shaders.py`);
-- the added SDK helpers give the same results as the forms they replace, on an emulated CPU
+- the SDK's instruction forms give the results of the ones they replace, on an emulated CPU
   (`tools/switch2/tests/run_ppc_forms_test.py`).
 
 On a console (2026-12-22): it starts, plays and draws. The first run had a black picture: the renderer asked newlib's heap
 (`sbrk`, `mallinfo`) for room before making an image, and on the Switch 2 malloc is libounce's, which those say nothing
-of. Not looked at closely yet: glitches, long sessions, speed in heavy races, anything over 60 FPS. The newest `logs/fh1nx_NNN.log` has the
-frame times and any error.
+of. On 2026-12-23 the console's screen ran at 120 Hz with a variable refresh rate and the menus at 120 FPS; races ran
+between 40 and 56, with 14 to 15 ms of GPU work a frame. Not looked at closely yet: glitches and long sessions. The
+newest `logs/fh1nx_NNN.log` has the frame times and any error.
 
 Not in this build: frame generation (its shaders are Maxwell's), the tiled cache (its sizes were measured for Maxwell),
 the Switch 1's clock and SaltyNX handling, and link-time and profile-guided optimisation (`-D FH1_LTO=ON` is there, not

@@ -84,13 +84,20 @@ REXCVAR_DEFINE_BOOL(fh1_nativo_intercambiar_sin_borrado, true, "FH1",
                     "Renderizador nativo (20/09): intercambiar la imagen tambien cuando la orden de resolve no "
                     "borra el destino. Se lleva por delante la copia de 1600x1600 del segundo mapa de sombras "
                     "(2,4 ms reales). Si el juego dibuja encima sin borrar, se restaura");
+REXCVAR_DEFINE_INT32(fh1_nativo_reintentar_swap_fotogramas, 600, "FH1",
+                    "Renderizador nativo: cada cuantos fotogramas se olvida la mascara no_intercambiar_mascara (que "
+                    "bloquea para siempre el intercambio sin copia de una ranura de resolve que alguna vez necesito "
+                    "restaurar) y se reintenta el intercambio sin copia. 0: nunca reintentar (comportamiento anterior). "
+                    "Un slot realmente malo paga una restauracion por reintento (como mucho una cada N fotogramas)");
 REXCVAR_DEFINE_BOOL(fh1_nativo_sombra_minimo, true, "FH1",
                     "Renderizador nativo (25/09, build 184): el mapa de sombras del mundo ya no se restaura copiando "
                     "1600x1600; los coches se dibujan sobre el destino borrado y el mundo muestrea el minimo de las dos "
                     "texturas. Misma imagen. Necesita la biblioteca con tfetch2DSombraMin. Se comprueba sola. false = "
                     "copiar como antes");
 REXCVAR_DECLARE(bool, fh1_nativo_pcf_barato);  // fh1_dk_dibujos.cpp
-REXCVAR_DEFINE_BOOL(fh1_nativo_frontal_perezoso, true, "FH1",
+// Off: opening the map samples the last front buffer after its target has changed. Nothing was kept of it, so one frame shows
+// the guest memory there (the legal text of the boot).
+REXCVAR_DEFINE_BOOL(fh1_nativo_frontal_perezoso, false, "FH1",
                     "Renderizador nativo (25/09, build 184): el Swap pinta el frontal desde su destino de render en vez "
                     "de copiarlo antes a la textura. Misma imagen; con FXAA se copia como siempre. false = copiar "
                     "siempre");
@@ -203,6 +210,23 @@ REXCVAR_DEFINE_BOOL(fh1_dk_copias_sin_barrera, true, "FH1",
                     "origen o el destino de la otra) van sin la barrera de fragmentos entre ellas. false: una barrera "
                     "antes de cada copia, como hasta la build veinte20")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(fh1_dk_cubo_pingpong, true, "FH1",
+                    "deko3d: alterna dos imagenes de respaldo en los destinos scratch de caras_cubo_directo_ tras "
+                    "cada resolucion directa con borrado, evitando barreras WAR consecutivas entre la copia y el "
+                    "borrado/dibujo de la siguiente cara del cubemap")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_BOOL(fh1_dk_cubo_mip_directo, true, "FH1",
+                    "deko3d: renderiza los mips del cubemap dinamico (PS n1479) directamente al slice destino del "
+                    "cubemap, evitando el render target scratch, CopiarCarasCubo3D y el borrado por mip")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_BOOL(fh1_dk_cubo_copyengine, false, "FH1",
+                    "deko3d (opt-in, off by default): copy batched (n_caras >= 4) cubemap slices from resolved faces "
+                    "through the 2D engine (dkCmdBufCopyImage) when the copy is exact (bias scale 1, same format, "
+                    "uncompressed, 1x source, no channel swap, no dynamic resolution) instead of one fullscreen draw "
+                    "per face/mip. Single-slice resolves stay on the 3D path (each copy-engine call forces a full "
+                    "barrier pair). The cubemap image is created with UsageRender|Usage2DEngine. false: the 3D draw "
+                    "path")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(fh1_dk_copias_copyengine, false, "FH1",
                     "deko3d (experimental, off by default): route a plain uncompressed, non-aliasing, same-format "
                     "1:1 colour copy (Copiar3D without bias, custom shader, stretch, resize, MSAA or active "
@@ -229,17 +253,30 @@ REXCVAR_DEFINE_INT32(fh1_dk_tiled_cache_tamano, 0, "FH1",
                      "0 = automatico segun bytes/pixel del pase para caber en <= 64 KB de L2)")
     .range(0, 256)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
-REXCVAR_DEFINE_INT32(fh1_dk_envio_parcial, 0, "FH1",
+REXCVAR_DEFINE_INT32(fh1_dk_tiled_cache_min_dibujos, 8, "FH1",
+                     "deko3d: dibujos minimos en un pase antes de activar fh1_dk_tiled_cache (<= 1 = activar en el "
+                     "acto, como antes). Los pases de 1 a 7 dibujos no pagan Enable+Flush")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_INT32(fh1_dk_envio_parcial, 500, "FH1",
                      "deko3d: envia a la GPU lo grabado cada tantos dibujos, sin cerrar el trabajo (EnviarParcial), para "
-                     "que la GPU empiece el fotograma mientras el hilo de grabacion graba el resto. 0: se envia al final "
-                     "del trabajo, como hasta la build veinte20")
+                     "que la GPU empiece el fotograma mientras el hilo de grabacion graba el resto; los envios caen en "
+                     "cambios de pase (el primero en fh1_dk_envio_parcial_primero), nunca a mitad de pase salvo el tope "
+                     "duro (2x). Defecto 500: con el trabajo enviado solo al final la GPU quedaba ociosa 8.2 ms/fotograma "
+                     "(log 2026-12-18, DR 0.85); a 800 el primer envio caia tras la escena (~1500 dibujos), a 500 el tope "
+                     "duro lo adelanta a ~1000. 0: se envia solo al final del trabajo")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_INT32(fh1_dk_envio_parcial_primero, 350, "FH1",
+REXCVAR_DEFINE_INT32(fh1_dk_envio_parcial_primero, 100, "FH1",
                      "deko3d: dibujos minimos antes del PRIMER envio parcial de cada trabajo en un cambio de pase "
                      "(0 = mismo umbral que fh1_dk_envio_parcial). Lanza sombras/profundidad a la GPU antes sin "
                      "partir pases a medias ni multiplicar barreras en el resto del fotograma")
     .range(0, 10000)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(fh1_dk_marcas_gpu_cada, 16, "Deko3D",
+                     "Emit per-pass/copy GPU timestamp reports every N works (1 = every work; "
+                     "16 = full category breakdown 1 in 16 works, coarse start/partial/end only "
+                     "on the rest to avoid Deko3d TiledCacheFlush per timestamp; 0 = coarse only)")
+    .range(0, 64)
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_INT32(fh1_dk_dibujos_por_trabajo, 0, "FH1",
                      "deko3d: cierra y envia el trabajo cada tantos dibujos (0: no); con fh1_dk_esperar_cada_trabajo "
                      "la espera de su valla dice que trabajo no termina")
@@ -296,10 +333,10 @@ REXCVAR_DEFINE_INT32(fh1_dk_geometria_fases, 8, "FH1",
                      "lineas, en hasta este numero de fotogramas")
     .range(2, 16)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_INT32(fh1_dk_geometria_intervalo_max, 8, "FH1",
+REXCVAR_DEFINE_INT32(fh1_dk_geometria_intervalo_max, 64, "FH1",
                      "deko3d: un rango guardado que una comprobacion encuentra igual se da por bueno sin comprobarlo "
                      "en sus fotogramas siguientes, el intervalo doblandose con cada comprobacion igual hasta este "
-                     "numero de fotogramas (veinte65 default 8 with phase-rotation sampling; 1 = check every frame, "
+                     "numero de fotogramas (default 32 with phase-rotation sampling; 1 = check every frame, "
                      "max rollback safety at higher recorder cost). Un cambio lo devuelve a cada fotograma")
     .range(1, 64)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
@@ -927,6 +964,7 @@ RenderDk::RenderDk(deko::BaseDeko3d& proveedor, rex::memory::Memory* memoria, co
   ranuras_con_serie_.assign((config.descriptores_imagen + 63u) / 64u, 0);
   lecturas_.resize(kRanuras);
   marcas_.resize(kRanuras);
+  chunk_page_head_.fill(UINT32_MAX);
   lectura_bloque_ = nucleo_.CrearBloqueLectura(kRanuras * kBytesLecturaRanura, "read-backs (per slot)");
   lectura_cpu_ = static_cast<uint8_t*>(dkMemBlockGetCpuAddr(lectura_bloque_));
   lectura_gpu_ = dkMemBlockGetGpuAddr(lectura_bloque_);
@@ -1038,6 +1076,12 @@ RenderDk::~RenderDk() {
     guardando_.join();
   }
   geometria_.Destruir();
+  tex_slots_.clear();
+  tex_free_slots_.clear();
+  if (captura_cmdbuf_) {
+    dkCmdBufDestroy(captura_cmdbuf_);
+    captura_cmdbuf_ = nullptr;
+  }
   if (lectura_sincrona_bloque_) {
     proveedor_.dispositivo().DestruirBloque(lectura_sincrona_bloque_);
     lectura_sincrona_bloque_ = nullptr;
@@ -1172,7 +1216,12 @@ void RenderDk::InicioDeTrabajo() {
     dkCmdBufBarrier(previos, DkBarrier_Primitives, 0);  // the 3D engine alone idle
     MarcarPaso(previos, 7);
   }
-  marcas_[trabajo_ % kRanuras].clear();
+  const uint32_t ranura_inicio = uint32_t(trabajo_ % kRanuras);
+  const int32_t cada_marcas = REXCVAR_GET(fh1_dk_marcas_gpu_cada);
+  marcas_detalladas_[ranura_inicio] =
+      perfilando_ || progreso_bloque_ || (cada_marcas == 1) ||
+      (cada_marcas > 1 && (trabajo_ % uint64_t(cada_marcas) == 0));
+  marcas_[ranura_inicio].clear();
   dibujos_trabajo_ = 0;
   dibujos_desde_envio_ = 0;
   primer_envio_parcial_pendiente_ = true;
@@ -1244,7 +1293,19 @@ void RenderDk::MarcarGpu(uint32_t categoria) {
   if (!nucleo_.TrabajoAbierto()) {
     return;
   }
-  std::vector<uint8_t>& m = marcas_[trabajo_ % kRanuras];
+  const uint32_t ranura = uint32_t(trabajo_ % kRanuras);
+  std::vector<uint8_t>& m = marcas_[ranura];
+  if (!marcas_detalladas_[ranura]) {
+    // Non-detailed works emit only coarse timestamps (start, partial-submit gap begin/end, end)
+    // to avoid Deko3d's per-timestamp Maxwell TiledCacheFlush mid-pass.
+    const bool es_inicio = m.empty();
+    const bool es_hueco = (categoria == kGpuHuecoEntreTrabajos);
+    const bool cierra_hueco = (!m.empty() && m.back() == kGpuHuecoEntreTrabajos);
+    const bool es_fin = (categoria == kGpuFin);
+    if (!es_inicio && !es_hueco && !cierra_hueco && !es_fin) {
+      return;
+    }
+  }
   // The same category goes on; past the limit the last segment absorbs the rest (the end always fits).
   // The last marks are kept for the end of the frame (SMAA, the output pass, the work's end).
   // kGpuHuecoEntreTrabajos keeps 1 extra slot beyond normal categories (7 vs 6) so the immediately
@@ -1256,7 +1317,7 @@ void RenderDk::MarcarGpu(uint32_t categoria) {
     return;
   }
   dkCmdBufReportCounter(nucleo_.comandos(), DkCounter_Timestamp,
-                        nucleo_.ConsultasGpu() + ((trabajo_ % kRanuras) * kMarcasPorRanura + m.size()) * 16);
+                        nucleo_.ConsultasGpu() + (ranura * kMarcasPorRanura + m.size()) * 16);
   m.push_back(uint8_t(categoria));
 }
 
@@ -1266,6 +1327,7 @@ void RenderDk::LeerMarcasGpu(uint32_t ranura) {
     m.clear();
     return;
   }
+  const bool detallada = marcas_detalladas_[ranura];
   const uint8_t* const base = nucleo_.ConsultasCpu() + size_t(ranura) * kMarcasPorRanura * 16;
   auto marca = [&](size_t i) {
     uint64_t t = 0;
@@ -1287,7 +1349,9 @@ void RenderDk::LeerMarcasGpu(uint32_t ranura) {
           gpu_categorias_ns_[kGpuHuecoEntreTrabajos] += uint64_t(ns);
         }
       } else {
-        gpu_categorias_ns_[m[i - 1]] += uint64_t(ns);
+        if (detallada) {
+          gpu_categorias_ns_[m[i - 1]] += uint64_t(ns);
+        }
         activo_ticks += dt;
       }
     }
@@ -1296,8 +1360,14 @@ void RenderDk::LeerMarcasGpu(uint32_t ranura) {
   if (activo_ticks > 0) {
     gpu_ns_ += uint64_t(double(activo_ticks) * deko::kNsPorUnidadGpu);
     ++gpu_trabajos_;
+    if (detallada) {
+      ++gpu_trabajos_detallados_;
+    }
   } else if (previa > inicio) {
     ++gpu_trabajos_;
+    if (detallada) {
+      ++gpu_trabajos_detallados_;
+    }
   }
   // The GPU idle between the previous work's end and this one's start; longer than 100 ms is a pause, not a gap.
   if (marca_fin_previa_ && inicio > marca_fin_previa_) {
@@ -1435,6 +1505,10 @@ void RenderDk::EnviarParcialSiToca(bool cambio_pase) {
   DkCmdBuf cmd = nucleo_.comandos();
   dkCmdBufBarrier(cmd, DkBarrier_Fragments,
                   DkInvalidateFlags_Image | DkInvalidateFlags_Shader | DkInvalidateFlags_Descriptors);
+  if (!marcas_detalladas_[trabajo_ % kRanuras]) {
+    // Close the partial-submit idle gap right after the barrier so no timestamp lands mid-pass.
+    MarcarGpu(kGpuOtros);
+  }
   nucleo_.BindDescriptores();
   trabajo_3d_sin_barrera_ = true;
   rop_sin_barrera_ = false;
@@ -1475,12 +1549,73 @@ void RenderDk::OlvidarEstado() {
   g_.idx_fmt = UINT32_MAX;
   g_.viewport_pase_serie = UINT64_MAX;
   g_.texturas_ps_version = 0;
+  g_.raw_estado_fijo = UINT64_MAX;
+  g_.sesgo_valido = false;
   pase_alto_cubierto_ = 0;
   estado_sucio_pendiente_ = kEstadoSucioTodo;
   rt_cache_valido_ = false;
   constantes_trabajo_ = UINT64_MAX;
   compartidas_trabajo_ = UINT64_MAX;
   // vinte68: every bind since the last copy call is unknown now (its fixed copy state may no longer hold).
+  ++copia_epoca_;
+}
+
+void RenderDk::OlvidarTrasBorrado() {
+  // Clears only call BindRenderTarget(s), SetScissors, and ClearColor/ClearDepthStencil.
+  // Preserve shaders, fixed state (except scissor), vertex/index buffers, textures, UBOs,
+  // SSBO 15, and constant/shared upload blocks.
+  g_.pase_valido = false;
+  g_.pase_ancho = 0;
+  g_.pase_alto = 0;
+  g_.pase_serie = 0;
+  for (uint64_t& k : g_.pase) k = 0;
+  g_.tijera = {UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
+  pase_alto_cubierto_ = 0;
+  rt_cache_valido_ = false;
+  estado_sucio_pendiente_ |= kEstadoSucioDestinos;
+  ++copia_epoca_;
+}
+
+void RenderDk::OlvidarTrasCopia3D(bool con_tex1) {
+  // Copiar3D / CopiarCarasCubo3D bind render target(s), viewport, viewport swizzle (PositiveY),
+  // scissor, rasterizer/color/colorWrite/depthStencil, vtxAttrib/vtxBuffer(null), VS/FS shaders,
+  // FS UBO slot 0 (unused by Dibujar, which binds VS:0, FS:1, VS/FS/GS:2, FS:3), and FS texture
+  // slot 0 (plus slot 1 when con_tex1).
+  // Preserve g_.vtx_mascara, g_.idx_dir/fmt, g_.ubo[*], g_.ubo_compartidas_fs/gs, g_.ventana_base,
+  // g_.n_texturas_vs, g_.mezcla_constante, g_.stencil, g_.reinicio, g_.sesgo*, and upload blocks.
+  g_.pase_valido = false;
+  g_.pase_ancho = 0;
+  g_.pase_alto = 0;
+  g_.pase_serie = 0;
+  for (uint64_t& k : g_.pase) k = 0;
+  g_.vs = nullptr;
+  g_.ps = nullptr;
+  g_.gs = nullptr;
+  g_.entrada = nullptr;
+  g_.vs_inputs_atributos = ~0u;
+  g_.raw_raster = UINT32_MAX;
+  std::memset(&g_.raster, 0xFF, sizeof(g_.raster));
+  g_.raw_color_mask = UINT32_MAX;
+  std::memset(&g_.color, 0xFF, sizeof(g_.color));
+  std::memset(&g_.mascaras, 0xFF, sizeof(g_.mascaras));
+  g_.raw_ds_flags = UINT32_MAX;
+  g_.raw_ds_ctrl = UINT32_MAX;
+  g_.raw_estado_fijo = UINT64_MAX;
+  std::memset(&g_.profundidad, 0xFF, sizeof(g_.profundidad));
+  const uint32_t vp_nan_bits = 0xFFFFFFFFu;
+  std::memcpy(&g_.raw_viewport[0], &vp_nan_bits, sizeof(vp_nan_bits));
+  std::memcpy(&g_.viewport[0], &vp_nan_bits, sizeof(vp_nan_bits));
+  g_.viewport_pase_serie = UINT64_MAX;
+  g_.volteado = false;  // Copiar3D / CopiarCarasCubo3D bind PositiveY swizzle
+  g_.tijera = {UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
+  g_.texturas[0] = UINT32_MAX;
+  if (con_tex1) {
+    g_.texturas[1] = UINT32_MAX;
+  }
+  g_.texturas_ps_version = 0;
+  pase_alto_cubierto_ = 0;
+  rt_cache_valido_ = false;
+  estado_sucio_pendiente_ |= kEstadoSucioDestinos;
   ++copia_epoca_;
 }
 
@@ -1566,7 +1701,10 @@ void RenderDk::ActivarTiledCacheSiToca(const std::array<ImagenDk*, 5>& imagenes,
   bpp += 4u * std::max(imagenes[4]->muestras, 1u);
   TamanoTeselaTiledCache(bpp, REXCVAR_GET(fh1_dk_tiled_cache_tamano), pase_tile_w_, pase_tile_h_);
   pase_admite_tiled_cache_ = true;
-  ActivarTiledCache();
+  const int32_t min_dibujos = hot_.tiled_cache_min_dibujos;
+  if (min_dibujos <= 1) {
+    ActivarTiledCache();
+  }
 }
 
 void RenderDk::EmitirBarreraFragmentos() {
@@ -2047,7 +2185,7 @@ bool RenderDk::Copiar3D(const ImagenDk& origen, uint32_t x0, uint32_t y0, uint32
   if (!fs && !ms && !redimensionada) {
     CopiaRepetida(origen, destino, uint32_t(x0), uint32_t(y0), uint32_t(ancho), uint32_t(alto), dx, dy, escala, true);
   }
-  OlvidarEstado();
+  OlvidarTrasCopia3D(fs != nullptr);
   if (!ms && !fs) {
     copia_epoca_enlazada_ = copia_epoca_;
   }
@@ -2082,7 +2220,7 @@ void RenderDk::OlvidarBandasDe(const ImagenDk* imagen, bool conservar_patrones) 
         u.frontal = false;
         if (hasta > desde) {
           Copiar3D(*dst, 0, desde, org->ancho, hasta - desde, *org, 0, desde, 1.0f);
-          borrado_previo_.erase(org->serie);
+          BorrarBorradoPrevio(org->serie);
           invalidar_zcull_ |= org->profundidad;
           ++restauraciones_;
         }
@@ -2173,7 +2311,7 @@ bool RenderDk::Copiar3DBandas(ImagenDk& origen, uint32_t x0, uint32_t y0, uint32
         }
       }
       Copiar3D(destino, x0, y0, ancho, alto, origen, x0, y0, 1.0f);
-      borrado_previo_.erase(origen.serie);
+      BorrarBorradoPrevio(origen.serie);
       invalidar_zcull_ |= origen.profundidad;
       ++restauraciones_;
     } else if (u.intercambio && u.intercambio_sin_borrado && borrara) {
@@ -2217,7 +2355,7 @@ bool RenderDk::Copiar3DBandas(ImagenDk& origen, uint32_t x0, uint32_t y0, uint32
       u.frontal = false;
       if (hasta > desde) {
         Copiar3D(*dst, 0, desde, origen.ancho, hasta - desde, origen, 0, desde, 1.0f);
-        borrado_previo_.erase(origen.serie);
+        BorrarBorradoPrevio(origen.serie);
         invalidar_zcull_ |= origen.profundidad;
         ++restauraciones_;
       }
@@ -2240,7 +2378,9 @@ bool RenderDk::Copiar3DBandas(ImagenDk& origen, uint32_t x0, uint32_t y0, uint32
     p.todos_borran = p.todos_borran && borrara;
     p.alguno_borra = p.alguno_borra || borrara;
     ++p.n;
-    if (p.n >= 3) {  // three bands in a row: FH1's scene
+    // Three bands in a row (FH1's scene), or any chain that already covers the whole source from its first row: a
+    // single full-frame resolve never reached n>=3, so it was never learned as a swap pattern and copied every frame.
+    if (p.n >= 3 || (p.y_ini == 0 && p.y_fin >= origen.alto)) {
       CadenaBandas* hueco = nullptr;
       for (CadenaBandas& pat : patron_[carril]) {
         if (pat.viva && pat.origen_ptr == &origen && coincide_destino(pat, &destino, base_destino)) {
@@ -2427,15 +2567,35 @@ bool RenderDk::CrearImagen(ImagenDk& imagen, DkImageType tipo, DkImageFormat for
   if (bytes >= (1ull << 31)) {
     return false;
   }
-  imagen.memoria = nucleo_.ReservarImagen(uint32_t(bytes), dkImageLayoutGetAlignment(&disposicion));
-  if (!imagen.memoria && !resueltas_aparcadas_.empty()) {
-    // Reclaim parked resolved textures (e.g. previous DR scale when switching to MSAA) before failing softly.
-    for (auto& [clave_ap, r_ap] : resueltas_aparcadas_) {
-      OlvidarBandasDe(&r_ap.imagen);
-      DestruirImagen(r_ap.imagen);
+  const bool destino = (flags & DkImageFlags_UsageRender) != 0;
+  imagen.memoria = nucleo_.ReservarImagen(uint32_t(bytes), dkImageLayoutGetAlignment(&disposicion), destino);
+  if (!imagen.memoria) {
+    imagen_rechazada_ = true;
+    // Free what is parked for the next requests: the memory comes back after the fence of this slot, so there is no retry
+    // here. First the targets of the other DR scale, which only save time when that scale returns.
+    for (auto* parque : {&destinos_aparcados_, &profundidades_aparcadas_}) {
+      for (auto it = parque->begin(); it != parque->end();) {
+        if (it->second.escala != escala_dr_) {
+          DestruirImagen(it->second);
+          it = parque->erase(it);
+        } else {
+          ++it;
+        }
+      }
     }
-    resueltas_aparcadas_.clear();
-    imagen.memoria = nucleo_.ReservarImagen(uint32_t(bytes), dkImageLayoutGetAlignment(&disposicion));
+    // Then the parked resolved textures (e.g. previous DR scale when switching to MSAA), only the idle ones: FH1's shadow
+    // map is parked and taken back every few frames, and freeing it made all shadows flicker.
+    constexpr uint64_t kFotogramasAparcada = 30;
+    for (auto it = resueltas_aparcadas_.begin(); it != resueltas_aparcadas_.end();) {
+      ImagenDk& aparcada = it->second.imagen;
+      if (aparcada.ultimo_uso_fotograma + kFotogramasAparcada < fotograma_) {
+        OlvidarBandasDe(&aparcada);
+        DestruirImagen(aparcada);
+        it = resueltas_aparcadas_.erase(it);
+      } else {
+        ++it;
+      }
+    }
   }
   if (!imagen.memoria) {
     Avisar(65, "an image was not made: the image heap has no room (fh1_dk_imagenes_max_mb); logged once, counted in rejections");
@@ -2481,7 +2641,7 @@ void RenderDk::PrepararDestino(ImagenDk& imagen) {
   // FH1-nx: zero, depth included. A new target stands for EDRAM the frame did not clear itself: FH1 clears its scene
   // depth (reversed Z: 0, tested GEQUAL) with the previous frame's last tile resolve, which a replayed frame never
   // ran, and a depth of 1.0 there rejected every scene draw. The PC replay's surfaces also start zeroed.
-  borrado_previo_[imagen.serie] = {0, dibujados_};
+  PonerBorradoPrevio(imagen.serie) = {0, dibujados_};
   EmitirCieloPendiente();
   DesactivarTiledCache(true);
   pase_admite_tiled_cache_ = false;
@@ -2509,7 +2669,7 @@ void RenderDk::PrepararDestino(ImagenDk& imagen) {
     dkCmdBufClearColorFloat(cmd, 0, DkColorMask_RGBA, 0.0f, 0.0f, 0.0f, 0.0f);
   }
   peligros_.RegistrarEscrituraNoCopia(imagen.serie);
-  OlvidarEstado();
+  OlvidarTrasBorrado();
 }
 
 // FH1-nx: the host format of a guest color render target format (xenos::ColorRenderTargetFormat), as xenia's host
@@ -2867,6 +3027,7 @@ RenderDk::Resuelta* RenderDk::ObtenerResuelta(uint32_t base, uint32_t ancho, uin
     // SoltarDestinosEscalados frees the parked ones of the scales left behind.
     if (conservar) {
       r.escrita = false;
+      r.imagen.ultimo_uso_fotograma = fotograma_;
       auto aparcada = resueltas_aparcadas_.emplace(base, std::move(r));
       if (puede_arrastrar) {
         // std::unordered_multimap guarantees reference stability across subsequent erases of other elements.
@@ -3355,6 +3516,9 @@ bool RenderDk::Copiar(const RegistrosCopia& reg) {
     return false;
   }
   DkCmdBuf cmd = nucleo_.comandos();
+  if (!copiar && cubo_render_directo_.activo && cubo_render_directo_.destino_scratch == destino_render) {
+    MaterializarCuboRenderDirecto(destino_render);
+  }
   if (copiar) {
     const uint32_t info_destino = reg.rb_copy_dest_info;
     const uint32_t formato_destino = (info_destino >> 7) & 0x3F;
@@ -3582,12 +3746,78 @@ bool RenderDk::Copiar(const RegistrosCopia& reg) {
         const bool intercambio_entero = puede_intercambiar && (borrar_color || sin_borrado_color) &&
                                         x0 == 0 && fy0 == 0 && dx == 0 && dy == 0 &&
                                         ancho == destino_render->ancho && alto == destino_render->alto;
+        // Full-frame colour resolve census: whether the swap happened and, if not, what blocked it. The 2026-12-18
+        // logs copied 3.9-5.9 full-frame 1280x720 resolves every frame with 0.00 skipped as repeats and 2.00 swaps.
+        if (x0 == 0 && fy0 == 0 && dx == 0 && dy == 0 && ancho == destino_render->ancho &&
+            alto == destino_render->alto) {
+          ++res_completas_;
+          if (intercambio_entero) {
+            ++res_completas_swap_;
+          } else if (ms || encoger) {
+            ++res_completas_otras_;
+          } else if (se_lee) {
+            ++res_completas_lee_;
+          } else if (!puede_intercambiar) {
+            ++res_completas_formato_;
+          } else if (!borrar_color && !sin_borrado_color) {
+            if ((resuelta->no_intercambiar_mascara & (1u << idx_res_color)) != 0) {
+              ++res_completas_mascara_;
+            } else {
+              ++res_completas_sinborrado_;
+            }
+          } else {
+            ++res_completas_otras_;
+          }
+        }
         // Direct cubemap slice resolve: if this address maps directly to a (nivel, cara) slice of an active
         // dynamic cubemap (e.g. FH1's 1C879000 54-slice chain) with matching format/bias and no 2D reads, draw
         // straight from destino_render into the cubemap slice, eliminating 54 redundant 2D copies + CopiarCarasCubo3D.
         bool cubo_directo_hecho = false;
-        if (!intercambio_entero && !ms && !encoger && !se_lee && volcar_copia < 0 && x0 == 0 && fy0 == 0 &&
-            dx == 0 && dy == 0 && destino_render->escala == 1.0f && !caras_cubo_directo_.empty()) {
+        bool cubo_mip_directo_hecho = false;
+        if (cubo_render_directo_.activo && cubo_render_directo_.destino_scratch == destino_render) {
+          const auto it_cubo = caras_cubo_directo_.find(base_resuelta);
+          // Xenos EDRAM resolves have an 8-texel minimum block (so 4x4/2x2/1x1 mips report pedido <= 8 and trip `encoger`).
+          const bool encoger_bloque_min = encoger && pedido_ancho <= 8 && pedido_alto <= 8;
+          const bool match_directo =
+              !intercambio_entero && !ms && (!encoger || encoger_bloque_min) && !se_lee && volcar_copia < 0 &&
+              x0 == 0 && fy0 == 0 && dx == 0 && dy == 0 && escala == 1.0f && destino_render->escala == 1.0f &&
+              it_cubo != caras_cubo_directo_.end() &&
+              it_cubo->second.clave_cubo == cubo_render_directo_.clave_cubo &&
+              it_cubo->second.serie_cubo == cubo_render_directo_.serie_cubo &&
+              it_cubo->second.nivel == cubo_render_directo_.nivel &&
+              it_cubo->second.cara == cubo_render_directo_.cara &&
+              ancho >= cubo_render_directo_.ancho && alto >= cubo_render_directo_.alto;
+          if (match_directo) {
+            const DestinoCaraCubo dc = it_cubo->second;
+            auto it_tex = texturas_.find(dc.clave_cubo);
+            if (it_tex != texturas_.end() && it_tex->second.imagen.viva &&
+                it_tex->second.imagen.serie == dc.serie_cubo && !it_tex->second.imagen.comprimido &&
+                it_tex->second.imagen.formato == dc.formato && resuelta->imagen.formato == dc.formato &&
+                sesgo == dc.sesgo) {
+              cubo_render_directo_.activo = false;
+              cubo_directo_hecho = true;
+              cubo_mip_directo_hecho = true;
+              resuelta->en_cubo_directo = true;
+              if (!resuelta->escrita) {
+                resuelta->escrita = true;
+                InvalidarResueltasRapida();
+              }
+              ++resuelta->imagen.version;
+              it_tex->second.caras_version[size_t(dc.nivel) * 6u + dc.cara] = resuelta->imagen.version + 1u;
+              SombraMinimoResueltaEscrita(base_resuelta);
+              ++copias_;
+              ++cubo_mip_directos_;
+            } else {
+              MaterializarCuboRenderDirecto(destino_render);
+            }
+          } else {
+            MaterializarCuboRenderDirecto(destino_render);
+          }
+        }
+        const bool encoger_cubo_min = encoger && pedido_ancho <= 8 && pedido_alto <= 8;
+        if (!cubo_directo_hecho && !intercambio_entero && !ms && (!encoger || encoger_cubo_min) && !se_lee &&
+            volcar_copia < 0 && x0 == 0 && fy0 == 0 && dx == 0 && dy == 0 && destino_render->escala == 1.0f &&
+            !caras_cubo_directo_.empty()) {
           if (const auto it_cubo = caras_cubo_directo_.find(base_resuelta); it_cubo != caras_cubo_directo_.end()) {
             const DestinoCaraCubo dc = it_cubo->second;
             auto it_tex = texturas_.find(dc.clave_cubo);
@@ -3608,6 +3838,7 @@ bool RenderDk::Copiar(const RegistrosCopia& reg) {
                 it_tex->second.caras_version[size_t(dc.nivel) * 6u + dc.cara] = resuelta->imagen.version + 1u;
                 SombraMinimoResueltaEscrita(base_resuelta);
                 ++copias_;
+                ++cubo_directo_copias_;
               }
             } else {
               caras_cubo_directo_.erase(it_cubo);
@@ -3616,6 +3847,79 @@ bool RenderDk::Copiar(const RegistrosCopia& reg) {
         }
         if (cubo_directo_hecho) {
           // Resolved straight into cubemap slice; skip 2D Resuelta copy and second-pass CopiarCarasCubo3D.
+          // W3-4: when this resolve clears the cubemap scratch target, ping-pong its backing image with a spare so
+          // the next slice's clear/draw targets an image not just read by CopiarCarasCubo3D, avoiding the per-slice
+          // WAR fragment barrier while preserving the RAW barrier before the next copy.
+          if (!cubo_mip_directo_hecho && REXCVAR_GET(fh1_dk_cubo_pingpong) && borrar_color &&
+              !destino_render->profundidad && destino_render->escala == 1.0f && destino_render->muestras == 1 &&
+              destino_render->ancho <= 512 && !destino_render->banda_sucia && !destino_render->borrado_pendiente &&
+              x0 == 0 && y0 + banda == 0 && x1 > 0 && y1 + banda > 0 &&
+              (!frontal_.pendiente || frontal_.destino != destino_render) &&
+              (!union_copia_[0].viva || union_copia_[0].origen_ptr != destino_render)) {
+            auto it_pp = cubo_pingpong_.find(destino_render);
+            if (it_pp != cubo_pingpong_.end() &&
+                (!it_pp->second.imagen.viva || it_pp->second.imagen.formato != destino_render->formato ||
+                 it_pp->second.imagen.ancho != destino_render->ancho ||
+                 it_pp->second.imagen.alto != destino_render->alto ||
+                 it_pp->second.imagen.escala != destino_render->escala ||
+                 it_pp->second.imagen.muestras != destino_render->muestras ||
+                 it_pp->second.imagen.comprimido != destino_render->comprimido)) {
+              DestruirImagen(it_pp->second.imagen);
+              cubo_pingpong_.erase(it_pp);
+              it_pp = cubo_pingpong_.end();
+            }
+            if (it_pp == cubo_pingpong_.end()) {
+              ImagenDk spare{};
+              const uint32_t flags = DkImageFlags_UsageRender | DkImageFlags_Usage2DEngine |
+                                     (destino_render->comprimido ? DkImageFlags_HwCompression : 0u);
+              if (CrearImagen(spare, DkImageType_2D, destino_render->formato, destino_render->ancho,
+                              destino_render->alto, 1, 1, flags, "cube scratch ping-pong")) {
+                PrepararDestino(spare);
+                it_pp = cubo_pingpong_.emplace(destino_render, CuboPingPong{spare, 0u, 0u}).first;
+              }
+            }
+            if (it_pp != cubo_pingpong_.end() && it_pp->second.imagen.viva &&
+                uint32_t(x1) >= it_pp->second.ancho_sucio && uint32_t(y1 + banda) >= it_pp->second.alto_sucio) {
+              ImagenDk& spare = it_pp->second.imagen;
+              if (!lecturas_diferidas_.empty()) {
+                EmitirLecturasDiferidas(destino_render->serie);
+                EmitirLecturasDiferidas(spare.serie);
+              }
+              DesactivarTiledCache(true);
+              pase_admite_tiled_cache_ = false;
+              std::swap(destino_render->imagen, spare.imagen);
+              std::swap(destino_render->memoria, spare.memoria);
+              std::swap(destino_render->serie, spare.serie);
+              std::swap(destino_render->vista_cache_serie, spare.vista_cache_serie);
+              std::swap(destino_render->vista_cache_swz, spare.vista_cache_swz);
+              std::swap(destino_render->vista_cache_ranura, spare.vista_cache_ranura);
+              std::swap(destino_render->rastrear_peligros, spare.rastrear_peligros);
+              std::swap(destino_render->comprimido, spare.comprimido);
+              destino_render->ultima_copia = ImagenDk::UltimaCopia{};
+              spare.ultima_copia = ImagenDk::UltimaCopia{};
+              destino_render->contenido_invalido = false;
+              destino_render->resuelta_base = 0;
+              destino_render->resuelta_indice_swap = 0;
+              it_pp->second.ancho_sucio = uint32_t(x1);
+              it_pp->second.alto_sucio = uint32_t(y1 + banda);
+              Escribio(*destino_render);
+              Escribio(spare);
+              BorrarBorradoPrevio(destino_render->serie);
+              g_.pase_valido = false;
+              g_.pase_ancho = 0;
+              g_.pase_alto = 0;
+              g_.pase_serie = 0;
+              for (uint64_t& k : g_.pase) k = 0;
+              g_.n_texturas = 0;
+              g_.n_texturas_vs = 0;
+              g_.texturas_ps_version = 0;
+              pase_alto_cubierto_ = 0;
+              rt_cache_valido_ = false;
+              estado_sucio_pendiente_ |= kEstadoSucioDestinos;
+              ++copia_epoca_;
+              ++cubo_pingpongs_;
+            }
+          }
         } else if (intercambio_entero) {
           resuelta->en_cubo_directo = false;
           AntesDeCambiarDestino(destino_render);
@@ -3650,6 +3954,7 @@ bool RenderDk::Copiar(const RegistrosCopia& reg) {
           const bool omitir_3d_para_lectura =
               se_lee && !copias_3d && !compresion_color && escala == 1.0f && !ms &&
               destino_render->escala == 1.0f && destino_render->formato == resuelta->imagen.formato;
+          const uint64_t epoca_antes_copiar = copia_epoca_;
           const bool hecho_3d =
               encoger
                   ? Copiar3D(*destino_render, uint32_t(x0), uint32_t(fy0), pedido_ancho, pedido_alto,
@@ -3756,7 +4061,9 @@ bool RenderDk::Copiar(const RegistrosCopia& reg) {
               } else {
                 LeerResuelta(reg, resuelta->imagen, x0, y0, dx, dy, ancho, alto);
               }
-              OlvidarEstado();
+              if (volcado_motor || espera_lectura || copia_epoca_ == epoca_antes_copiar) {
+                OlvidarEstado();
+              }
             }
           } else {
             if (resuelta->escrita) {
@@ -3781,16 +4088,16 @@ bool RenderDk::Copiar(const RegistrosCopia& reg) {
   static const bool saltar_repetidos = REXCVAR_GET(fh1_nativo_saltar_borrados_repetidos);
   if (borrar_color && saltar_repetidos) {
     const uint64_t valor = empaquetar_borrado_color(formato_color);
-    const auto it = borrado_previo_.find(destino_render->serie);
-    if (it != borrado_previo_.end() && it->second.dibujos == dibujados_ && it->second.valor == valor &&
-        it->second.Cubre(y0 + banda, y1 + banda, x0, x1)) {
+    if (const EstadoBorrado* prev = BuscarBorradoPrevio(destino_render->serie);
+        prev && prev->dibujos == dibujados_ && prev->valor == valor &&
+        prev->Cubre(y0 + banda, y1 + banda, x0, x1)) {
       ++borrados_saltados_;
       borrar_color = false;
     }
   }
   if (borrar_color) {
     const uint64_t valor = empaquetar_borrado_color(formato_color);
-    borrado_previo_[destino_render->serie] = {valor, dibujados_, y0 + banda, y1 + banda, x0, x1};
+    PonerBorradoPrevio(destino_render->serie) = {valor, dibujados_, y0 + banda, y1 + banda, x0, x1};
     ColorDeBorrado(formato_color, valor, destino_render->borrado_color);
     // Done when the target is next bound (EmpezarPase), resolved or painted, not now: the front buffer may still be
     // painted from it, and a later clear makes this one unnecessary.
@@ -3828,6 +4135,9 @@ int32_t RenderDk::BandaDeMosaico(const RegistrosCopia& reg) {
 // on those rows only (its values already in the image), without the deferred-clear bookkeeping. false: the clear
 // covers the target, the usual (deferred) path does it.
 bool RenderDk::BorradoDeBanda(ImagenDk& destino, int32_t desde, int32_t hasta, int32_t izquierda, int32_t derecha) {
+  if (cubo_render_directo_.activo && cubo_render_directo_.destino_scratch == &destino) {
+    MaterializarCuboRenderDirecto(&destino);
+  }
   desde = std::max(desde, 0);
   hasta = std::min(hasta, int32_t(destino.alto));
   // FH1-nx: the clear covers the copy's rectangle, columns too. FH1's post chain resolves-and-clears small regions of
@@ -3883,7 +4193,7 @@ bool RenderDk::BorradoDeBanda(ImagenDk& destino, int32_t desde, int32_t hasta, i
   UnionBorrado(destino.serie, uint32_t(desde), uint32_t(hasta));
   ++borrados_de_banda_;
   Escribio(destino);  // fh1_nativo_omitir_resueltas_repetidas: the rows hold the clear value now
-  OlvidarEstado();
+  OlvidarTrasBorrado();
   return true;
 }
 
@@ -3902,13 +4212,13 @@ void RenderDk::BorrarProfundidad(const RegistrosCopia& reg, uint32_t pitch) {
   const int32_t banda = con_rectangulo ? BandaDeMosaico(reg) : 0;
   const int32_t desde = con_rectangulo ? y0 + banda : 0, hasta = con_rectangulo ? y1 + banda : INT32_MAX;
   const int32_t izquierda = con_rectangulo ? x0 : 0, derecha = con_rectangulo ? x1 : INT32_MAX;
-  EstadoBorrado& previo = borrado_previo_[profundidad->serie];
-  if (saltar_repetidos && previo.dibujos == dibujados_ && previo.valor == reg.rb_depth_clear &&
-      previo.Cubre(desde, hasta, izquierda, derecha)) {
+  if (const EstadoBorrado* previo = BuscarBorradoPrevio(profundidad->serie);
+      saltar_repetidos && previo && previo->dibujos == dibujados_ && previo->valor == reg.rb_depth_clear &&
+      previo->Cubre(desde, hasta, izquierda, derecha)) {
     ++borrados_saltados_;
     return;
   }
-  previo = {reg.rb_depth_clear, dibujados_, desde, hasta, izquierda, derecha};
+  PonerBorradoPrevio(profundidad->serie) = {reg.rb_depth_clear, dibujados_, desde, hasta, izquierda, derecha};
   ++borrados_profundidad_;
   profundidad->borrado_z = float(reg.rb_depth_clear >> 8) / 16777215.0f;
   profundidad->borrado_estencil = uint8_t(reg.rb_depth_clear & 0xFF);
@@ -3946,7 +4256,7 @@ void RenderDk::HacerBorradoPendiente(ImagenDk& destino) {
   }
   FijarMuestras(destino.muestras);
   BorrarFilas(destino, 0, 0, AltoDeBorrado(destino));
-  OlvidarEstado();
+  OlvidarTrasBorrado();
 }
 
 uint32_t RenderDk::AltoDeBorrado(const ImagenDk& destino) const {
@@ -3965,6 +4275,8 @@ void RenderDk::BorrarFilas(ImagenDk& destino, uint32_t i, uint32_t desde, uint32
   const uint32_t desde_h = destino.H(desde);
   const DkScissor tijera = {0, desde_h, destino.ancho_h, destino.H(hasta) - desde_h};
   dkCmdBufSetScissors(cmd, 0, &tijera, 1);  // clears respect the scissor (HowToDeko3d.md, section 6, item 9)
+  g_.tijera = tijera;
+  estado_sucio_pendiente_ |= kEstadoSucioEncuadre;
   if (destino.profundidad) {
     // The clear also sets the ZCULL data of the bound depth (deko3d).
     dkCmdBufClearDepthStencil(cmd, true, destino.borrado_z, 0xFF, destino.borrado_estencil);
@@ -3995,10 +4307,11 @@ void RenderDk::CompletarBanda(ImagenDk& destino, uint32_t hasta, bool ligado, ui
     DesactivarTiledCache(true);
     BorrarFilas(destino, i, desde, hasta_banda);  // the target is bound in the current pass
     if (pase_admite_tiled_cache_) {
-      ActivarTiledCache();
+      const int32_t min_dibujos = hot_.tiled_cache_min_dibujos;
+      if (min_dibujos <= 1 || dibujos_en_pase_ >= uint32_t(min_dibujos)) {
+        ActivarTiledCache();
+      }
     }
-    g_.valido = false;  // the scissor is the clear's
-    g_.vtx_mascara = 0;
     return;
   }
   AntesDeCambiarDestino(&destino);
@@ -4016,7 +4329,7 @@ void RenderDk::CompletarBanda(ImagenDk& destino, uint32_t hasta, bool ligado, ui
   }
   FijarMuestras(destino.muestras);
   BorrarFilas(destino, 0, desde, hasta_banda);
-  OlvidarEstado();
+  OlvidarTrasBorrado();
 }
 
 bool RenderDk::CopiarFrontalA(ImagenDk& origen, ImagenDk& destino, uint32_t ancho, uint32_t alto) {
@@ -4073,6 +4386,9 @@ void RenderDk::DescartarFrontalDirecto(FrontalDirecto& d) {
 }
 
 void RenderDk::AntesDeCambiarDestino(const ImagenDk* destino) {
+  if (cubo_render_directo_.activo && cubo_render_directo_.destino_scratch == destino) {
+    MaterializarCuboRenderDirecto(destino);
+  }
   if (frontal_.pendiente && frontal_.destino == destino) {
     MaterializarFrontal();
   }
@@ -4145,6 +4461,11 @@ bool RenderDk::MaterializarFrontalDirectoBase(uint32_t base) {
 }
 
 void RenderDk::AntesDeSoltarDestino(const ImagenDk* destino) {
+  if (cubo_render_directo_.activo &&
+      (cubo_render_directo_.destino_scratch == destino ||
+       (destino && cubo_render_directo_.serie_cubo == destino->serie))) {
+    MaterializarCuboRenderDirecto(nullptr);
+  }
   if (frontal_.pendiente && frontal_.destino == destino) {
     MaterializarFrontal();
   }
@@ -4212,7 +4533,7 @@ void RenderDk::IntercambiarImagenes(ImagenDk& destino, ImagenDk& resuelta) {
   Escribio(destino);
   Escribio(resuelta);
   ++generacion_resueltas_;  // only resolved-texture entries swap images; static memory textures stay cached
-  borrado_previo_.erase(destino.serie);  // the target holds another image: its last clear no longer holds
+  BorrarBorradoPrevio(destino.serie);  // the target holds another image: its last clear no longer holds
   OlvidarEstado();  // the bound target, if it was this one, is another image now
   // Ensure the next 3D draw/clear/sample emits a Fragments | Image (| Zcull) barrier: prior ROP writes to the
   // swapped-out target must reach texture units, and prior texture reads of the swapped-in image must drain before clear.
@@ -4248,7 +4569,7 @@ void RenderDk::RestaurarContenido(ImagenDk& destino, bool para_resolver) {
       }
       if (hasta > desde) {
         Copiar3D(*fuente_bandas, 0, desde, destino.ancho, hasta - desde, destino, 0, desde, 1.0f);
-        borrado_previo_.erase(destino.serie);
+        BorrarBorradoPrevio(destino.serie);
         invalidar_zcull_ |= destino.profundidad;
         ++restauraciones_;
       }
@@ -4279,7 +4600,18 @@ void RenderDk::RestaurarContenido(ImagenDk& destino, bool para_resolver) {
   // Learned per resolved texture and per-frame resolve slot: swapping this resolve without a clear forced an immediate
   // full restore copy plus extra ZCULL & texture cache invalidations (e.g. 1DAC5000's mid-scene depth resolve, while
   // its end-of-scene depth resolve can still zero-copy swap cleanly).
-  it->second.no_intercambiar_mascara |= (1u << std::min<uint32_t>(destino.resuelta_indice_swap, 31u));
+  const uint32_t bit_mascara = 1u << std::min<uint32_t>(destino.resuelta_indice_swap, 31u);
+  const uint32_t mascara_antes = it->second.no_intercambiar_mascara;
+  const bool bit_nuevo = (mascara_antes & bit_mascara) == 0;
+  it->second.no_intercambiar_mascara = mascara_antes | bit_mascara;
+  if (aviso_mascara_fotograma_ != fotograma_ &&
+      (bit_nuevo || aviso_mascara_fotograma_ == UINT64_MAX ||
+       fotograma_ - aviso_mascara_fotograma_ >= 600)) {
+    aviso_mascara_fotograma_ = fotograma_;
+    REXLOG_INFO("[deko3d] mask restore: base {:08X} {}x{} depth {} slot {} mask {:08X} -> {:08X} frame {}",
+                destino.resuelta_base, destino.ancho, destino.alto, destino.profundidad ? "yes" : "no",
+                destino.resuelta_indice_swap, mascara_antes, it->second.no_intercambiar_mascara, fotograma_);
+  }
   AsegurarTrabajo();
   EmitirCieloPendiente();
   UnionBorrado(destino.serie, 0, destino.alto);  // the target is written whole
@@ -4304,7 +4636,7 @@ void RenderDk::RestaurarContenido(ImagenDk& destino, bool para_resolver) {
     dkCmdBufCopyImage(nucleo_.comandos(), &origen_vista, &a, &destino_vista, &b, 0);
     MarcarTransferencia(4, &it->second.imagen, &destino, a.width, a.height);
   }
-  borrado_previo_.erase(destino.serie);
+  BorrarBorradoPrevio(destino.serie);
   invalidar_zcull_ |= destino.profundidad;
   destino.alto_borrado = destino.alto;  // all of it holds the texture's content now: no band left
   destino.banda_sucia = false;
@@ -4461,6 +4793,8 @@ void RenderDk::CopiarProfundidad(const RegistrosCopia& reg, uint32_t pitch, bool
                                   resuelta->imagen.formato == profundidad->formato &&
                                   resuelta->imagen.escala == profundidad->escala;
   bool intercambio = false;
+  bool hizo_copy_engine = false;
+  const uint64_t epoca_antes_copiar_z = copia_epoca_;
   // On the 3D engine (gl_FragDepth): compressed depth must not go through the copy engine.
   if (!Copiar3DBandas(*profundidad, uint32_t(x0), uint32_t(y0 + banda), ancho, alto, resuelta->imagen, dx, dy, 1.0f,
                       borrara, puede_intercambiar, &intercambio, base, false, nullptr, sin_borrado_z)) {
@@ -4501,6 +4835,7 @@ void RenderDk::CopiarProfundidad(const RegistrosCopia& reg, uint32_t pitch, bool
     const DkImageView destino_vista = VistaCompleta(resuelta->imagen.imagen);
     dkCmdBufCopyImage(nucleo_.comandos(), &origen_vista, &a, &destino_vista, &b, 0);
     MarcarTransferencia(5, profundidad, &resuelta->imagen, a.width, a.height);
+    hizo_copy_engine = true;
   } else if (intercambio) {
     if (sin_borrado_z) {
       profundidad->resuelta_indice_swap = idx_res_z;
@@ -4521,7 +4856,9 @@ void RenderDk::CopiarProfundidad(const RegistrosCopia& reg, uint32_t pitch, bool
     LeerProfundidadSincrona(reg, resuelta->imagen, base, dx, dy, ancho, alto, pitch_destino, alto_destino,
                             formato_textura == 23);
   }
-  OlvidarEstado();
+  if (hizo_copy_engine || espera_z || copia_epoca_ == epoca_antes_copiar_z) {
+    OlvidarEstado();
+  }
 }
 
 // ---- fh1_nativo_sombra_minimo (the Vulkan backend's, fh1_nativo_destinos.cpp, with the same guards)
@@ -4640,7 +4977,7 @@ bool RenderDk::SombraMinimoEnVezDeRestaurar(ImagenDk& destino) {
   destino.borrado_z = 1.0f;
   destino.borrado_estencil = 0;
   destino.borrado_pendiente = true;  // EmpezarPase clears it right after binding it
-  borrado_previo_.erase(destino.serie);  // not the game's clear: its next one cannot be skipped
+  BorrarBorradoPrevio(destino.serie);  // not the game's clear: its next one cannot be skipped
   sm_ciclo_borrado_ = true;
   return true;
 }
@@ -5217,32 +5554,10 @@ void RenderDk::RampaGamma(const std::array<std::array<uint16_t, 3>, 256>& rampa)
 // The output table: the game's ramp followed by the menu's post-processing, exactly as the Vulkan path computes it
 // (fh1_nativo_destinos.cpp, RecalcularRampa, where the order is explained).
 void RenderDk::RecalcularRampa() {
-  const auto float_a_f16 = [](float v) -> uint16_t {
-    uint32_t bits = 0;
-    std::memcpy(&bits, &v, sizeof(bits));
-    const uint32_t sign = (bits >> 16) & 0x8000u;
-    const uint32_t exp = (bits >> 23) & 0xFFu;
-    uint32_t mant = bits & 0x7FFFFFu;
-    if (exp == 0xFFu) {
-      return uint16_t(sign | 0x7C00u | (mant ? 0x0200u : 0u));
-    }
-    const int32_t e = int32_t(exp) - 127 + 15;
-    if (e >= 31) {
-      return uint16_t(sign | 0x7BFFu);
-    }
-    if (e <= 0) {
-      if (e < -10) return uint16_t(sign);
-      mant |= 0x800000u;
-      const uint32_t shift = uint32_t(14 - e);
-      const uint32_t half_m = (mant + (1u << (shift - 1)) - 1u + ((mant >> shift) & 1u)) >> shift;
-      return uint16_t(sign | half_m);
-    }
-    const uint32_t rounded = mant + 0x0FFFu + ((mant >> 13) & 1u);
-    if (rounded & 0x800000u) {
-      if (e + 1 >= 31) return uint16_t(sign | 0x7BFFu);
-      return uint16_t(sign | (uint32_t(e + 1) << 10));
-    }
-    return uint16_t(sign | (uint32_t(e) << 10) | (rounded >> 13));
+  // Byte-exact for 8-bit RGBA8_Unorm swapchain output: round(x * 255) stored as UNORM8 fetches back as k / 255.0f,
+  // which hardware re-quantizes to the exact same byte k (round((k / 255.0f) * 255.0f) == k for all k in 0..255).
+  const auto a_u8 = [](float v) -> uint8_t {
+    return uint8_t(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f);
   };
   const fh1::ajustes::Posproceso p =
       version_posproceso_ == UINT64_MAX ? fh1::ajustes::Posproceso{} : fh1::ajustes::LeerPosproceso();
@@ -5267,10 +5582,10 @@ void RenderDk::RecalcularRampa() {
         identidad = false;
       }
       rampa_valores_[i * 4 + c] = x;
-      rampa_f16_[i * 4 + c] = float_a_f16(x);
+      rampa_u8_[i * 4 + c] = a_u8(x);
     }
     rampa_valores_[i * 4 + 3] = 1.0f;
-    rampa_f16_[i * 4 + 3] = 0x3C00u;  // 1.0f in IEEE-754 half
+    rampa_u8_[i * 4 + 3] = 255u;
   }
   rampa_identidad_ = identidad;
   const size_t extra = 256 * 4;
@@ -5310,10 +5625,11 @@ void RenderDk::RecortarDestinosSiHaceFalta() {
     return;
   }
   constexpr uint64_t kHolguraMinima = uint64_t(128) << 20;
-  if (nucleo_.HolguraImagenes() >= kHolguraMinima) {
+  // A refused image counts as low room: the free bytes may all be in pieces too small for a target.
+  if (nucleo_.HolguraImagenes() >= kHolguraMinima && !imagen_rechazada_) {
     return;
   }
-  siguiente_recorte_destinos_ = fotograma_ + 180u;  // ~6 s cooldown at 30 fps
+  imagen_rechazada_ = false;
   constexpr uint64_t kFotogramasInactivo = 300u;    // ~10 s unused
   uint32_t soltados = 0;
   uint64_t bytes = 0;
@@ -5331,6 +5647,7 @@ void RenderDk::RecortarDestinosSiHaceFalta() {
       ImagenDk& img = it->second;
       if (img.ultimo_uso_fotograma + kFotogramasInactivo < fotograma_ && !es_protegido(&img)) {
         OlvidarBandasDe(&img);
+        SoltarCuboPingPong(&img);
         bytes += img.memoria.bytes;
         DestruirImagen(img);
         it = mapa.erase(it);
@@ -5343,6 +5660,7 @@ void RenderDk::RecortarDestinosSiHaceFalta() {
   recortar(destinos_);
   recortar(profundidades_);
   if (soltados) {
+    siguiente_recorte_destinos_ = fotograma_ + 180u;  // ~6 s cooldown at 30 fps, only after a trim that freed something
     std::fill(std::begin(claves_pase_previo_), std::end(claves_pase_previo_), uint64_t{0});
     OlvidarEstado();
     REXLOG_INFO("[deko3d] RT cache trim: freed {} idle targets ({:.1f} MB, headroom {:.1f} MB)",
@@ -5367,6 +5685,7 @@ void RenderDk::SoltarGemelos1x() {
       if (it == mapa.end() || it->second.contenido_invalido) continue;
       AntesDeCambiarDestino(&it->second);  // a front buffer still to be painted from it is copied first
       OlvidarBandasDe(&it->second);
+      SoltarCuboPingPong(&it->second);
       bytes += it->second.memoria.bytes;
       DestruirImagen(it->second);
       mapa.erase(it);
@@ -5411,6 +5730,7 @@ void RenderDk::SoltarDestinosEscalados() {
       if (imagen.escala != EscalaDeClase(uint32_t(it->first & 0x3FFF), imagen.muestras)) {
         AntesDeCambiarDestino(&imagen);
         OlvidarBandasDe(&imagen);
+        SoltarCuboPingPong(&imagen);
         if (conservar_previa && imagen.escala == dr_escala_previa_) {
           parque.emplace(it->first, imagen);
           ++aparcados;
@@ -5475,6 +5795,16 @@ void RenderDk::GobernarResolucion() {
   // Before any early return (DR off included): the freeze must always run out.
   if (dr_lecturas_congeladas_ && --dr_lecturas_congeladas_ == 0) {
     REXLOG_INFO("[deko3d] dynamic resolution: the exposure read-backs run again");
+  }
+  // fh1_nativo_reintentar_swap_fotogramas: retry zero-copy swaps whose mask bit was learned in another scene.
+  static const int32_t reintento = REXCVAR_GET(fh1_nativo_reintentar_swap_fotogramas);
+  if (reintento > 0 && fotograma_ - mask_reintento_fotograma_ >= uint64_t(reintento)) {
+    mask_reintento_fotograma_ = fotograma_;
+    for (auto& [clave, r] : resueltas_) {
+      if (r.imagen.viva) {
+        r.no_intercambiar_mascara = 0;
+      }
+    }
   }
   if (dr_escalas_[0] == 0.0f || minimo != dr_minimo_) {
     dr_minimo_ = minimo;
@@ -5622,6 +5952,7 @@ void RenderDk::AplicarMsaaPedido() {
   const auto soltar = [&](auto& mapa) {
     for (auto it = mapa.begin(); it != mapa.end();) {
       if (it->second.muestras > 1) {
+        SoltarCuboPingPong(&it->second);
         DestruirImagen(it->second);
         it = mapa.erase(it);
         ++soltados;
@@ -5684,6 +6015,63 @@ bool RenderDk::CrearShadersSalida() {
 bool RenderDk::CopiarCarasCubo3D(ImagenDk& cubo, const CaraCubo3D* caras, uint32_t n_caras, float escala) {
   if (!n_caras || !vs_salida_valido_ || !fs_copia_color_valido_) {
     return false;
+  }
+  // fh1_dk_cubo_copyengine: exact 1:1 same-format slices go through the 2D engine, one transfer per slice
+  // instead of bind-render-target/viewport/scissor/texture/draw each (54 tiny draws a frame, ~0.5 Mpx). Any
+  // scaling, format conversion, channel swap, compression or DR-scaled source stays on the 3D shader path.
+  static const bool cubo_copyengine = REXCVAR_GET(fh1_dk_cubo_copyengine);
+  bool por_motor = cubo_copyengine && n_caras >= 4 && escala == 1.0f && cubo.tipo == DkImageType_Cubemap &&
+                   !cubo.comprimido && cubo.muestras == 1 && cubo.escala == 1.0f;
+  if (por_motor) {
+    for (uint32_t idx = 0; idx < n_caras; ++idx) {
+      const CaraCubo3D& cc = caras[idx];
+      const ImagenDk* o = cc.origen;
+      if (!o || !o->viva || o->comprimido || o->profundidad || o->muestras != 1 || o->formato != cubo.formato ||
+          o->tipo != DkImageType_2D || o->capas != 1 || o->intercambio_rb || o->escala != 1.0f ||
+          !cc.w || !cc.h || cc.w > o->ancho_h || cc.h > o->alto_h || cc.nivel >= cubo.niveles || cc.cara >= 6u ||
+          cc.w > cubo.ancho_h || cc.h > cubo.alto_h) {
+        por_motor = false;
+        break;
+      }
+    }
+  }
+  if (por_motor) {
+    AsegurarTrabajo();
+    DkCmdBuf cmd = nucleo_.comandos();
+    DesactivarTiledCache(true);
+    pase_admite_tiled_cache_ = false;
+    const bool tenia_pase = g_.pase_valido;
+    const uint32_t cat_previa = categoria_pase_;
+    MarcarGpu(kGpuCopias);
+    AntesDeTransferir();
+    for (uint32_t idx = 0; idx < n_caras; ++idx) {
+      const CaraCubo3D& cc = caras[idx];
+      DkImageView origen;
+      dkImageViewDefaults(&origen, &cc.origen->imagen);
+      DkImageView destino;
+      dkImageViewDefaults(&destino, &cubo.imagen);
+      destino.mipLevelOffset = uint8_t(cc.nivel);
+      destino.mipLevelCount = 1;
+      const DkImageRect a = {0, 0, 0, cc.w, cc.h, 1};
+      const DkImageRect b = {0, 0, cc.cara, cc.w, cc.h, 1};
+      dkCmdBufCopyImage(cmd, &origen, &a, &destino, &b, 0);
+      ++copias_motor_;
+      pixeles_copias_motor_ += uint64_t(cc.w) * cc.h;
+      MarcarTransferencia(7, cc.origen, &cubo, cc.w, cc.h);
+      peligros_.RegistrarCopia(cc.origen->serie, cubo.serie, cc.cara * 32u + cc.nivel, 0, 1, 1);
+    }
+    // Copy engine transfer, not 3D work: transferencia_sin_barrera_ (set by AntesDeTransferir) is the guard.
+    trabajo_3d_sin_barrera_ = false;
+    rop_sin_barrera_ = false;
+    copia3d_pendiente_ = false;
+    n_copias_cadena_ = 0;
+    Escribio(cubo);
+    OlvidarEstado();
+    copia_epoca_enlazada_ = copia_epoca_;
+    if (tenia_pase) {
+      MarcarGpu(cat_previa);
+    }
+    return true;
   }
   AsegurarTrabajo();
   DkCmdBuf cmd = nucleo_.comandos();
@@ -5775,12 +6163,138 @@ bool RenderDk::CopiarCarasCubo3D(ImagenDk& cubo, const CaraCubo3D* caras, uint32
   rop_sin_barrera_ = true;
   trabajo_3d_sin_barrera_ = true;
   Escribio(cubo);
-  OlvidarEstado();
+  OlvidarTrasCopia3D(false);
   copia_epoca_enlazada_ = copia_epoca_;
   if (tenia_pase) {
     MarcarGpu(cat_previa);
   }
   return true;
+}
+
+void RenderDk::SoltarCuboPingPong(const ImagenDk* destino) {
+  const auto it = cubo_pingpong_.find(const_cast<ImagenDk*>(destino));
+  if (it == cubo_pingpong_.end()) {
+    return;
+  }
+  DestruirImagen(it->second.imagen);
+  cubo_pingpong_.erase(it);
+}
+
+void RenderDk::LimpiarCarasCuboDe(uint64_t clave_cubo, uint32_t min_nivel) {
+  if (caras_cubo_directo_.empty()) {
+    return;
+  }
+  bool borro = false;
+  for (auto it = caras_cubo_directo_.begin(); it != caras_cubo_directo_.end();) {
+    if (it->second.clave_cubo == clave_cubo && it->second.nivel >= min_nivel) {
+      if (const auto it_res = resueltas_.find(it->first); it_res != resueltas_.end()) {
+        it_res->second.en_cubo_directo = false;
+      }
+      it = caras_cubo_directo_.erase(it);
+      borro = true;
+    } else {
+      ++it;
+    }
+  }
+  if (borro) {
+    ++generacion_resueltas_;
+  }
+}
+
+void RenderDk::MaterializarCuboRenderDirecto(const ImagenDk* destino_o_null) {
+  if (!cubo_render_directo_.activo) {
+    return;
+  }
+  if (destino_o_null && cubo_render_directo_.destino_scratch != destino_o_null) {
+    return;
+  }
+  const CuboRenderDirecto crd = cubo_render_directo_;
+  cubo_render_directo_.activo = false;
+  ImagenDk* dst = crd.destino_scratch;
+  const auto it_tex = texturas_.find(crd.clave_cubo);
+  if (!dst || !dst->viva || it_tex == texturas_.end() || !it_tex->second.imagen.viva ||
+      it_tex->second.imagen.serie != crd.serie_cubo) {
+    return;
+  }
+  const ImagenDk& cubo = it_tex->second.imagen;
+  if (!vs_salida_valido_ || !fs_copia_color_valido_ || dst->muestras != 1 || cubo.muestras != 1 ||
+      crd.ancho == 0 || crd.alto == 0 || crd.ancho > dst->ancho_h || crd.alto > dst->alto_h) {
+    return;
+  }
+  AsegurarTrabajo();
+  DkCmdBuf cmd = nucleo_.comandos();
+  DesactivarTiledCache(true);
+  pase_admite_tiled_cache_ = false;
+  const bool tenia_pase = g_.pase_valido;
+  const uint32_t cat_previa = categoria_pase_;
+  MarcarGpu(kGpuCopias);
+  if (transferencia_sin_barrera_) {
+    dkCmdBufBarrier(cmd, DkBarrier_Full,
+                    DkInvalidateFlags_Image | (invalidar_zcull_ ? DkInvalidateFlags_Zcull : 0u));
+    ++barreras_;
+    transferencia_sin_barrera_ = false;
+    invalidar_zcull_ = false;
+    peligros_.AlBarrera();
+  } else if (barreras_por_imagen_) {
+    static const bool copias_sin_barrera = REXCVAR_GET(fh1_dk_copias_sin_barrera);
+    if (peligros_.RequiereBarreraCopia(cubo.serie, dst->serie, 0, 0, crd.ancho, crd.alto, copias_sin_barrera)) {
+      EmitirBarreraFragmentos();
+    }
+  } else if (copia3d_pendiente_ || rop_sin_barrera_) {
+    EmitirBarreraFragmentos();
+  }
+  const deko::Subida ubo = Reservar(32, DK_UNIFORM_BUF_ALIGNMENT);
+  if (!ubo) {
+    return;
+  }
+  const int32_t desp[4] = {0, 0, 0, 0};
+  const float esc[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+  std::memcpy(ubo.cpu, desp, sizeof(desp));
+  std::memcpy(ubo.cpu + 16, esc, sizeof(esc));
+  FijarMuestras(1);
+  static const DkViewportSwizzle kIdentidad = {DkSwizzle_PositiveX, DkSwizzle_PositiveY, DkSwizzle_PositiveZ,
+                                                DkSwizzle_PositiveW};
+  dkCmdBufSetViewportSwizzles(cmd, 0, &kIdentidad, 1);
+  const EstadoCopiaFijo& st = EstadoCopia();
+  dkCmdBufBindRasterizerState(cmd, &st.rs);
+  dkCmdBufBindColorState(cmd, &st.cs);
+  dkCmdBufBindColorWriteState(cmd, &st.cws_color);
+  dkCmdBufBindDepthStencilState(cmd, &st.ds_color);
+  dkCmdBufBindVtxAttribState(cmd, nullptr, 0);
+  dkCmdBufBindVtxBufferState(cmd, nullptr, 0);
+  const DkShader* shaders[2] = {&vs_salida_, &fs_copia_color_};
+  dkCmdBufBindShaders(cmd, DkStageFlag_GraphicsMask, shaders, 2);
+  copia_fs_enlazado_ = &fs_copia_color_;
+  copia_color_enlazado_ = true;
+  dkCmdBufBindUniformBuffer(cmd, DkStage_Fragment, 0, ubo.gpu, 32);
+  const DkImageView vista_dst = VistaCompleta(dst->imagen);
+  dkCmdBufBindRenderTarget(cmd, &vista_dst, nullptr);
+  const DkViewport vp = {0.0f, 0.0f, float(crd.ancho), float(crd.alto), 0.0f, 1.0f};
+  const DkScissor tij = {0, 0, crd.ancho, crd.alto};
+  dkCmdBufSetViewports(cmd, 0, &vp, 1);
+  dkCmdBufSetScissors(cmd, 0, &tij, 1);
+  const uint32_t ranura = VistaDeSliceCubo(cubo, crd.nivel, crd.cara, 0x688, 0x688);
+  dkCmdBufBindTexture(cmd, DkStage_Fragment, 0, dkMakeTextureHandle(ranura, 0));
+  dkCmdBufDraw(cmd, DkPrimitive_Triangles, 3, 1, 0, 0);
+  peligros_.RegistrarCopia(cubo.serie, dst->serie, 0, 0, crd.ancho, crd.alto);
+  copia3d_pendiente_ = true;
+  rop_sin_barrera_ = true;
+  trabajo_3d_sin_barrera_ = true;
+  Escribio(*dst);
+  BorrarBorradoPrevio(dst->serie);
+  OlvidarTrasCopia3D(false);
+  copia_epoca_enlazada_ = copia_epoca_;
+  g_.pase_valido = false;
+  g_.pase_ancho = 0;
+  g_.pase_alto = 0;
+  g_.pase_serie = 0;
+  for (uint64_t& k : g_.pase) k = 0;
+  pase_alto_cubierto_ = 0;
+  rt_cache_valido_ = false;
+  estado_sucio_pendiente_ |= kEstadoSucioDestinos;
+  if (tenia_pase) {
+    MarcarGpu(cat_previa);
+  }
 }
 
 void RenderDk::MaterializarCaraCubo2D(uint32_t base) {
@@ -5791,6 +6305,7 @@ void RenderDk::MaterializarCaraCubo2D(uint32_t base) {
   const DestinoCaraCubo dc = it_cubo->second;
   caras_cubo_directo_.erase(it_cubo);
   caras_cubo_bloqueadas_.insert(base);
+  ++generacion_resueltas_;
   const auto it_res = resueltas_.find(base);
   if (it_res == resueltas_.end() || !it_res->second.en_cubo_directo) {
     return;
@@ -5941,20 +6456,20 @@ bool RenderDk::PintarSalida(DkImage& salida, uint32_t ancho_salida, uint32_t alt
     REXLOG_INFO("[deko3d] output antialiasing: {}", smaa ? "SMAA" : fxaa ? "FXAA" : "none");
   }
   const bool usa_rampa = rampa_gamma_ && !rampa_identidad_;
-  // 256x1 RGBA16F gamma ramp LUT (2 KB = 32 cache lines, 100% resident in Maxwell L1 texture cache without
+  // 256x1 RGBA8 gamma ramp LUT (1 KB = 16 cache lines, 100% resident in Maxwell L1 texture cache without
   // evicting SMAA's 720p color/edges/weights buffers from L2).
   if (usa_rampa) {
     if (!rampa_tabla_.viva &&
-        !CrearImagen(rampa_tabla_, DkImageType_2D, DkImageFormat_RGBA16_Float, 256, 1, 1, 1, 0, "ramp table")) {
+        !CrearImagen(rampa_tabla_, DkImageType_2D, DkImageFormat_RGBA8_Unorm, 256, 1, 1, 1, 0, "ramp table")) {
       return false;
     }
     if (rampa_subir_) {
-      constexpr uint32_t kTotalBytes = 256 * 8;
+      constexpr uint32_t kTotalBytes = 256 * 4;
       const deko::Subida datos = Reservar(kTotalBytes, 256);
       if (!datos) {
         return false;
       }
-      std::memcpy(datos.cpu, rampa_f16_.data(), kTotalBytes);
+      std::memcpy(datos.cpu, rampa_u8_.data(), kTotalBytes);
       DkImageView vista_tabla;
       dkImageViewDefaults(&vista_tabla, &rampa_tabla_.imagen);
       const DkCopyBuf desde = {datos.gpu, kTotalBytes, kTotalBytes};
@@ -6303,6 +6818,7 @@ bool RenderDk::Presentar(rex::ui::Presenter* presentador, const TexturaSwap& swa
   ultimo_swap_ns_ = ahora;
   RecogerCompilaciones();
   AsegurarTrabajo();
+  MaterializarCuboRenderDirecto(nullptr);
   bool pintado = false;
   bool llamada = false;
   bool pintado_desde_destino = false;
@@ -6569,6 +7085,7 @@ void RenderDk::InformePeriodico() {
     informe_lecturas_ = lecturas_escritas_;
     informe_gpu_ns_ = gpu_ns_;
     informe_gpu_trabajos_ = gpu_trabajos_;
+    informe_gpu_trabajos_detallados_ = gpu_trabajos_detallados_;
     informe_espera_ns_ = nucleo_.NsEsperandoValla();
     informe_saltados_ = borrados_saltados_;
     informe_z_temprana_ = dibujos_z_temprana_;
@@ -6580,6 +7097,9 @@ void RenderDk::InformePeriodico() {
     informe_intercambios_ = intercambios_;
     informe_restauraciones_ = restauraciones_;
     informe_cubos_ = cubos_refrescados_;
+    informe_cubo_directo_copias_ = cubo_directo_copias_;
+    informe_cubo_mip_directos_ = cubo_mip_directos_;
+    informe_cubo_pingpongs_ = cubo_pingpongs_;
     informe_cielos_ = cielo_aplazados_;
     informe_copias_3d_ = copias_3d_;
     informe_copias_motor_ = copias_motor_;
@@ -6597,6 +7117,13 @@ void RenderDk::InformePeriodico() {
     informe_envios_parciales_ = envios_parciales_;
     informe_copias_unidas_ = copias_unidas_;
     informe_copias_repetidas_ = copias_repetidas_;
+    informe_res_completas_ = res_completas_;
+    informe_res_completas_swap_ = res_completas_swap_;
+    informe_res_completas_lee_ = res_completas_lee_;
+    informe_res_completas_formato_ = res_completas_formato_;
+    informe_res_completas_mascara_ = res_completas_mascara_;
+    informe_res_completas_sinborrado_ = res_completas_sinborrado_;
+    informe_res_completas_otras_ = res_completas_otras_;
     informe_vs_espec_ = vs_espec_;
     informe_ps_recortados_ = ps_recortados_;
     informe_enlaces_vs_ = enlaces_vs_;
@@ -6624,6 +7151,23 @@ void RenderDk::InformePeriodico() {
     informe_muestras_aciertos_ = muestras_aciertos_;
     informe_huellas_aplazadas_ = huellas_aplazadas_;
     informe_texturas_reusadas_ = texturas_reusadas_;
+    informe_chunk_hits_ = chunk_stats_.hits;
+    informe_chunk_draws_ = chunk_stats_.draws_replayed;
+    informe_chunk_built_ = chunk_stats_.built;
+    informe_chunk_expired_ = chunk_stats_.expired;
+    informe_chunk_ctx_mismatch_ = chunk_stats_.ctx_mismatch;
+    informe_chunk_unsupported_ = chunk_stats_.unsupported;
+    informe_chunk_invalidated_ = chunk_stats_.invalidated;
+    informe_chunk_exp_sh_ = chunk_stats_.exp_sh;
+    informe_chunk_exp_tx_ = chunk_stats_.exp_tx;
+    informe_chunk_exp_rs_ = chunk_stats_.exp_rs;
+    informe_chunk_exp_mt_ = chunk_stats_.exp_mt;
+    informe_chunk_exp_geo_ = chunk_stats_.exp_geo;
+    informe_chunk_rs_refreshed_ = chunk_stats_.rs_refreshed;
+    informe_chunk_mt_revalidated_ = chunk_stats_.mt_revalidated;
+    informe_chunk_geo_revalidated_ = chunk_stats_.geo_revalidated;
+    informe_chunk_replay_cmds_draws_ = chunk_stats_.replay_cmds_draws;
+    std::memcpy(informe_chunk_reasons_, chunk_stats_.unsupported_reasons, sizeof(informe_chunk_reasons_));
   };
   if (!informe_ns_) {
     tomar();
@@ -6747,7 +7291,17 @@ void RenderDk::InformePeriodico() {
                        rec(kGpuSombras), rec(kGpuEscena), rec(kGpuReflejo), rec(kGpu320), rec(kGpuMenores),
                        rec(kGpuEscenaSinProfundidad), rec(kGpuOtros));
   }
-  const auto ms = [&](uint32_t c) { return double(gpu_categorias_ns_[c] - informe_categorias_[c]) / 1e6 / fotogramas; };
+  const uint64_t trabajos_totales = gpu_trabajos_ - informe_gpu_trabajos_;
+  const uint64_t trabajos_detallados = gpu_trabajos_detallados_ - informe_gpu_trabajos_detallados_;
+  const double escala_cat =
+      (trabajos_detallados > 0 && trabajos_totales > 0) ? (double(trabajos_totales) / double(trabajos_detallados)) : 0.0;
+  const auto ms = [&](uint32_t c) {
+    const double base = double(gpu_categorias_ns_[c] - informe_categorias_[c]) / 1e6 / fotogramas;
+    if (c == kGpuHuecoEntreTrabajos) {
+      return base;
+    }
+    return base * escala_cat;
+  };
   FH1_INFORME_ANILLO(
       "[deko3d] per frame: GPU shadows {:.2f} ms, scene {:.2f}, reflection {:.2f}, 320 {:.2f}, smaller {:.2f}, copies "
       "{:.2f}, clears {:.2f}, rest {:.2f}, scene without depth {:.2f}, GPU idle between works {:.2f}, SMAA {:.2f}; the "
@@ -6761,16 +7315,27 @@ void RenderDk::InformePeriodico() {
   static constexpr const char* kFasesSm[3] = {"watching", "APPLYING", "off"};
   FH1_INFORME_ANILLO(
       "[deko3d] per frame: {:.2f} swaps instead of copies, {:.2f} restores, {:.2f} cubes from resolved "
-      "faces, {:.2f} skies deferred (guard {}), {:.2f} MB of vertices not copied (repeated in the work); "
+      "faces (direct cube: {:.1f} resolves, {:.1f} mip-direct, {:.1f} ping-pongs), {:.2f} skies deferred (guard {}), {:.2f} MB of vertices not copied (repeated in the work); "
       "shadow minimum: phase {}, {} cycles ({} clean in a row, {} applied), {} mismatches; per draw on the "
       "ring: setup {:.2f} us, textures {:.2f}, state {:.2f}, vertices {:.2f}, indices {:.2f}, constants and draw "
       "{:.2f}",
       double(intercambios_ - informe_intercambios_) / fotogramas,
       double(restauraciones_ - informe_restauraciones_) / fotogramas,
-      double(cubos_refrescados_ - informe_cubos_) / fotogramas, double(cielo_aplazados_ - informe_cielos_) / fotogramas,
+      double(cubos_refrescados_ - informe_cubos_) / fotogramas,
+      double(cubo_directo_copias_ - informe_cubo_directo_copias_) / fotogramas,
+      double(cubo_mip_directos_ - informe_cubo_mip_directos_) / fotogramas,
+      double(cubo_pingpongs_ - informe_cubo_pingpongs_) / fotogramas,
+      double(cielo_aplazados_ - informe_cielos_) / fotogramas,
       cielo_guardia_ == kCieloAplazando ? "passed" : cielo_guardia_ == kCieloDescartado ? "dropped" : "watching",
       double(dedupe_.bytes_ahorrados() - informe_dedupe_bytes_) / 1048576.0 / fotogramas, kFasesSm[sm_fase_ % 3],
       sm_ciclos_, sm_limpios_seguidos_, sm_ciclos_aplicados_, sm_diferencias_, us(0), us(1), us(2), us(3), us(4), us(5));
+  if (cielo_guardia_ != kCieloAplazando || cielo_rej_cat_ || cielo_rej_opaco_ || cielo_rej_z_ || cielo_rej_stencil_ ||
+      cielo_rej_salidas_ || cielo_rej_idx_ || cielo_rej_dib0_ || cielo_rej_ocl_) {
+    FH1_INFORME_ANILLO("[deko3d] sky guard detail: seen {} rej cat={} opaco={} z={} stencil={} out={} idx={} dib0={} "
+                       "ocl={}",
+                       cielo_ps_visto_, cielo_rej_cat_, cielo_rej_opaco_, cielo_rej_z_, cielo_rej_stencil_,
+                       cielo_rej_salidas_, cielo_rej_idx_, cielo_rej_dib0_, cielo_rej_ocl_);
+  }
   if (msaa_ > 0) {
     FH1_INFORME_ANILLO("[deko3d] MSAA (fh1_msaa = {}), in total: {} multisampled pass changes, {} resolves read by the "
                        "multisampled copy shaders, shaders {}",
@@ -6796,13 +7361,19 @@ void RenderDk::InformePeriodico() {
         "[deko3d] HUD format-10 passes: {:.1f} attempts and {:.1f} issued draws per frame ({} attempts, {} issued in the "
         "interval; {} frames with attempts, min {}, max {}), {} frames without an attempt (last frame {}), {} all-rejected "
         "frames (last frame {}), {} frames without attempts between them (longest gap {} frames, last gap frames {}..{}); "
-        "{} attempts and {} issued in total",
+        "{} attempts and {} issued in total; HUD skips a frame: viz {}, cuenta0 {}, invisibles {}, sin destino {}, "
+        "resets {}, encuadre {}, entrada/ps {}, pase {}",
         double(hud_intentos) / fotogramas, double(hud_emitidos) / fotogramas, hud_intentos, hud_emitidos, hud_frames,
         hud_frames ? hud_min_ : 0u, hud_frames ? hud_max_ : 0u,
         hud_fotogramas_sin_intento_ - informe_hud_sin_intento_, hud_ultimo_sin_intento_,
         hud_fotogramas_todos_rechazados_ - informe_hud_todos_rechazados_, hud_ultimo_todos_rechazados_,
-        hud_huecos_ - informe_hud_huecos_, hud_hueco_max_, hud_ultimo_hueco_desde_, hud_ultimo_hueco_hasta_, hud_dibujos_,
-        hud_emitidos_);
+        hud_huecos_ - informe_hud_huecos_, hud_hueco_max_,
+        hud_ultimo_hueco_desde_, hud_ultimo_hueco_hasta_, hud_dibujos_, hud_emitidos_,
+        hud_saltados_[0] - informe_hud_saltados_[0], hud_saltados_[1] - informe_hud_saltados_[1],
+        hud_saltados_[2] - informe_hud_saltados_[2], hud_saltados_[3] - informe_hud_saltados_[3],
+        hud_saltados_[4] - informe_hud_saltados_[4], hud_saltados_[5] - informe_hud_saltados_[5],
+        hud_saltados_[6] - informe_hud_saltados_[6], hud_saltados_[7] - informe_hud_saltados_[7]);
+    informe_hud_saltados_ = hud_saltados_;
     hud_min_ = UINT32_MAX;
     hud_max_ = 0;
     hud_hueco_max_ = 0;
@@ -6834,8 +7405,9 @@ void RenderDk::InformePeriodico() {
       "({:.2f} Mpx), {:.1f} fragment barriers ({:.1f} avoided, {:.2f} hazard overflows, vinte67), {:.1f} full barriers, "
       "{:.1f} tiled-cache passes, {:.2f} resolves skipped as repeats, "
       "{:.1f} partial submits, {:.2f} band copies merged, {:.2f} front buffers painted "
-      "from their target without a copy ({} copied in total, {}), {:.2f} bands cleared; constants by difference: "
-      "{:.1f} registers and {:.1f} pushes per draw",
+      "from their target without a copy ({} copied in total, {}), {:.2f} bands cleared; full-frame colour resolves "
+      "{:.2f}/frame: swapped {:.2f}, read-non-swap {:.2f}, format/scale {:.2f}, mask {:.2f}, no-clear {:.2f}, other {:.2f}; "
+      "constants by difference: {:.1f} registers and {:.1f} pushes per draw",
       double(copias_3d_ - informe_copias_3d_) / fotogramas,
       double(pixeles_copias_3d_ - informe_pixeles_copias_3d_) / 1e6 / fotogramas,
       double(copias_motor_ - informe_copias_motor_) / fotogramas,
@@ -6850,6 +7422,13 @@ void RenderDk::InformePeriodico() {
       double(copias_unidas_ - informe_copias_unidas_) / fotogramas,
       double(frontales_ahorrados_ - informe_frontales_) / fotogramas, frontales_copiados_,
       FrontalApagado() ? "cooldown after a late read" : "on", double(bandas_completadas_ - informe_bandas_) / fotogramas,
+      double(res_completas_ - informe_res_completas_) / fotogramas,
+      double(res_completas_swap_ - informe_res_completas_swap_) / fotogramas,
+      double(res_completas_lee_ - informe_res_completas_lee_) / fotogramas,
+      double(res_completas_formato_ - informe_res_completas_formato_) / fotogramas,
+      double(res_completas_mascara_ - informe_res_completas_mascara_) / fotogramas,
+      double(res_completas_sinborrado_ - informe_res_completas_sinborrado_) / fotogramas,
+      double(res_completas_otras_ - informe_res_completas_otras_) / fotogramas,
       dibujos ? double(registros_empujados_ - informe_registros_empujados_) / double(dibujos) : 0.0,
       dibujos ? double(empujes_ - informe_empujes_) / double(dibujos) : 0.0);
   FH1_INFORME_ANILLO(
@@ -6912,6 +7491,43 @@ void RenderDk::InformePeriodico() {
         geometria_.muestreo() ? (g.muestreos > 20000 ? "on" : "with the guard") : "OFF", geometria_.fases(),
         double(g.muestreos - a.muestreos) / fotogramas, g.desacuerdos,
         double(g.confiadas - a.confiadas) / fotogramas, geometria_.intervalo_max());
+  }
+  if (chunk_stats_.hits || chunk_stats_.misses || chunk_stats_.built || chunk_stats_.unsupported ||
+      chunk_stats_.ctx_mismatch || chunk_stats_.expired || chunk_stats_.invalidated) {
+    char reasons_buf[192];
+    size_t rpos = 0;
+    reasons_buf[0] = '\0';
+    for (uint32_t k = 0; k < 16u; ++k) {
+      const uint64_t delta = chunk_stats_.unsupported_reasons[k] - informe_chunk_reasons_[k];
+      if (!delta || rpos >= sizeof(reasons_buf)) continue;
+      const int n = std::snprintf(reasons_buf + rpos, sizeof(reasons_buf) - rpos, " r%u=%llu", k,
+                                  static_cast<unsigned long long>(delta));
+      if (n > 0) rpos += std::min<size_t>(size_t(n), sizeof(reasons_buf) - rpos - 1u);
+    }
+    FH1_INFORME_ANILLO(
+        "[deko3d] compiled chunks: {:.1f} hits/f ({:.1f} draws/f, {} replay_cmds), built {}, expired {} "
+        "(sh={} tx={} rs={} mt={} geo={}), reval (rs_ref={} mt_rev={} geo_rev={}), ctx_mismatch {}, unsupported {}, "
+        "invalidated {}, table {}/{}/{}{}",
+        double(chunk_stats_.hits - informe_chunk_hits_) / fotogramas,
+        double(chunk_stats_.draws_replayed - informe_chunk_draws_) / fotogramas,
+        chunk_stats_.replay_cmds_draws - informe_chunk_replay_cmds_draws_,
+        chunk_stats_.built - informe_chunk_built_,
+        chunk_stats_.expired - informe_chunk_expired_,
+        chunk_stats_.exp_sh - informe_chunk_exp_sh_,
+        chunk_stats_.exp_tx - informe_chunk_exp_tx_,
+        chunk_stats_.exp_rs - informe_chunk_exp_rs_,
+        chunk_stats_.exp_mt - informe_chunk_exp_mt_,
+        chunk_stats_.exp_geo - informe_chunk_exp_geo_,
+        chunk_stats_.rs_refreshed - informe_chunk_rs_refreshed_,
+        chunk_stats_.mt_revalidated - informe_chunk_mt_revalidated_,
+        chunk_stats_.geo_revalidated - informe_chunk_geo_revalidated_,
+        chunk_stats_.ctx_mismatch - informe_chunk_ctx_mismatch_,
+        chunk_stats_.unsupported - informe_chunk_unsupported_,
+        chunk_stats_.invalidated - informe_chunk_invalidated_,
+        chunks_live_,
+        chunks_tombstones_,
+        kChunkTableSize,
+        reasons_buf);
   }
   tomar();
 }

@@ -1,8 +1,8 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 87880a02..3352c64d 100644
+index 92544411..e0bdc398 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -24,6 +24,7 @@ option(REXGLUE_ENABLE_FIDELITYFX "Enable optional AMD FidelityFX integration (ex
+@@ -28,6 +28,7 @@ option(REXGLUE_ENABLE_FIDELITYFX "Enable optional AMD FidelityFX integration (ex
  option(REXGLUE_ENABLE_TRACY                "Enable Tracy profiler integration" ON)
  option(REXGLUE_ENABLE_PERF_COUNTERS        "Enable lightweight perf counter registry and overlay" ON)
  option(REXGLUE_PLATFORM_SWITCH             "Build for Nintendo Switch (devkitA64 + libnx; set by the toolchain file)" OFF)
@@ -11,7 +11,7 @@ index 87880a02..3352c64d 100644
  if(REXGLUE_ENABLE_TRACY)
      add_compile_definitions($<$<NOT:$<CONFIG:Release>>:REXGLUE_ENABLE_PROFILING>)
 diff --git a/cmake/rexglue_switch.cmake b/cmake/rexglue_switch.cmake
-index 6bffd659..4a3171c3 100644
+index e19a56b0..18a1c351 100644
 --- a/cmake/rexglue_switch.cmake
 +++ b/cmake/rexglue_switch.cmake
 @@ -76,7 +76,15 @@ if(NOT TARGET rexglue_switch_startup)
@@ -33,7 +33,7 @@ index 6bffd659..4a3171c3 100644
          "${CMAKE_CURRENT_LIST_DIR}/../src/ui/switch_saltynx.cpp"
 @@ -93,6 +101,7 @@ if(NOT TARGET rexglue_switch_startup)
          "LINKER:--wrap=nvAddressSpaceAllocFixed,--wrap=nvioctlNvhostAsGpu_MapBufferEx"
-         "LINKER:--wrap=armDCacheClean,--wrap=nwindowQueueBuffer,--wrap=bqDequeueBuffer"
+         "LINKER:--wrap=armDCacheClean,--wrap=nwindowQueueBuffer,--wrap=nwindowDequeueBuffer,--wrap=bqDequeueBuffer"
          "LINKER:--wrap=svcSleepThread,--wrap=svcSetThreadCoreMask")
 +    endif()
  endif()
@@ -49,198 +49,6 @@ index 6bffd659..4a3171c3 100644
      endif()
  
      find_program(REXGLUE_NACPTOOL nacptool HINTS "${DEVKITPRO}/tools/bin" NO_DEFAULT_PATH REQUIRED)
-diff --git a/include/rex/graphics/command_processor.h b/include/rex/graphics/command_processor.h
-index f8549777..89914734 100644
---- a/include/rex/graphics/command_processor.h
-+++ b/include/rex/graphics/command_processor.h
-@@ -388,6 +388,53 @@ class CommandProcessor {
-   bool record_split() const { return record_split_; }
-   // The register file the decoder reads: the shadow while split.
-   RegisterFile& decode_regs() { return record_split_ ? *decode_register_file_ : *register_file_; }
-+  const RegisterFile& decode_regs() const {
-+    return record_split_ ? *decode_register_file_ : *register_file_;
-+  }
-+
-+  // FH1-nx2: the interface FH1-nx's deko3d backend uses that the published branch lacked, written from the backend and
-+  // from docs/progress.md (2026-11-10 to 2026-11-14) and docs/opt-veinte50.md of FH1-nx.
-+  //
-+  // The backend names a load's shader on the decoder, from the microcode as it is then: the record carries the
-+  // pointer, and OnIdentifiedShaderLoaded runs on the recorder when it becomes the active one. A pixel shader load
-+  // that repeats the last one is not recorded; vertex loads always are.
-+  virtual bool SupportsDecoderShaderIdentity() const { return false; }
-+  virtual Shader* IdentifyShaderOnDecoder(xenos::ShaderType /*shader_type*/, uint32_t /*guest_address*/,
-+                                          const uint32_t* /*host_address*/, uint32_t /*dword_count*/) {
-+    return nullptr;
-+  }
-+  virtual void OnIdentifiedShaderLoaded(xenos::ShaderType /*shader_type*/, Shader* /*shader*/) {}
-+  void RecordIdentifiedShaderPointer(xenos::ShaderType shader_type, Shader* shader);
-+  // Runs register and identified shader records from the first of `count` words; the words done (0: none, they go
-+  // through the virtual functions one record at a time).
-+  virtual size_t ExecuteRecordRegisterRun(const uint32_t* /*words*/, size_t /*count*/) { return 0; }
-+  // The backend allows the decoder to drop writes of registers it never reads. This branch drops none.
-+  virtual bool SkipsDeadRecordRegisters() const { return false; }
-+  // Scratch write-backs and interrupts done by the decoder instead of the recorder: not in this branch.
-+  bool decode_time_callbacks() const { return false; }
-+  uint32_t decode_time_max_lag() const { return 0; }
-+
-+  // What the decoder does while a backend captures an indirect buffer's effect (SetDecoderCaptureHook).
-+  void SetDecoderCaptureHook(bool on) { decoder_capture_hook_ = on; }
-+  virtual void OnDecoderRegisterWrite(uint32_t /*start_index*/, uint32_t /*num_registers*/) {}
-+  virtual void OnDecoderDrawRecorded() {}
-+  virtual void OnDecoderInterrupt(uint32_t /*cpu_mask*/) {}
-+  virtual void OnDecoderEventWriteZpd(uint32_t /*sample_count_addr*/) {}
-+
-+  // Occlusion queries by the backend, in order with its draws; without them the fixed count is reported.
-+  virtual bool SupportsRecorderOcclusionQueries() const { return false; }
-+  virtual bool IsLaterTileZpd() const { return false; }
-+  virtual void ExecuteEventWriteZpd(uint32_t /*sample_count_addr*/, bool /*later_tile*/) {}
-+
-+  // The effects of EVENT_WRITE_ZPD and INTERRUPT packets, for a backend that replays a captured buffer.
-+  void ReplayEventWriteZpd(uint32_t sample_count_addr);
-+  void ReplayInterrupt(uint32_t cpu_mask);
-+  // `values` in host byte order.
-+  void PacketWriteRegistersHost(uint32_t start_index, const uint32_t* values, uint32_t num_registers);
-+
-+  // The tiling pass (TilingPassOfSelect) of the draw being executed, as the decoder saw it at the draw's packet.
-+  int32_t DrawTilingPass() const { return record_split_ ? draw_tiling_pass_ : TilingPassOfSelect(); }
-+  uint32_t trace_ib_depth() const { return trace_ib_depth_; }
-   // Register writes from packets: applied directly, or recorded while split.
-   void PacketWriteRegister(uint32_t index, uint32_t value);
-   // `base` is guest (big-endian) data; recorded by copy while split.
-@@ -553,7 +600,82 @@ class CommandProcessor {
-   const char* legacy_readback_memexport_cvar_name_ = nullptr;
- #endif  // REX_HAS_VULKAN
- 
-+  // What the decoder ran since the start; written by it only.
-+  struct DecodeCounts {
-+    uint64_t packets[4] = {};  // by type
-+    uint64_t type3[128] = {};  // by opcode
-+    uint64_t ibs = 0, ib_dwords = 0;
-+    uint64_t record_syncs = 0;
-+  };
-+  DecodeCounts decode_counts_;
-+  // The decoder's time and packets by class while decode_timing_ is on: type-0, draws, constants, shader loads, bin
-+  // masks, other type-3, type-1 and 2, unused. An indirect buffer's packets count in their own class only.
-+  static constexpr uint32_t kDecodeTimingClasses = 8;
-+  std::atomic<bool> decode_timing_{false};
-+  uint64_t decode_timing_ticks_[kDecodeTimingClasses] = {};
-+  uint64_t decode_timing_calls_[kDecodeTimingClasses] = {};
-+  // Nothing to decode, held for the recorder, nothing to record.
-+  std::atomic<uint64_t> decoder_idle_ns_{0}, decoder_lag_wait_ns_{0}, recorder_idle_ns_{0};
-+  // decode_time_callbacks(): always 0 in this branch.
-+  uint64_t decode_time_writebacks_ = 0, decode_time_interrupts_ = 0;
-+  uint64_t decode_lag_max_ = 0, decode_lag_waits_ = 0;
-+  // The D3D-level draw path's draws, its slices' draws and the packets it skipped.
-+  uint64_t d3d_draw_drawn_ = 0, d3d_draw_slice_drawn_ = 0, d3d_draw_skipped_ = 0;
-+
-+  // A shader load skipped in a buffer whose draws are skipped, done before the next draw that runs (SkipMode).
-+  struct SkippedShaderLoad {
-+    bool valid = false;
-+    xenos::ShaderType type = xenos::ShaderType::kVertex;
-+    uint32_t address = 0;
-+    const uint32_t* ucode = nullptr;
-+    uint32_t dword_count = 0;
-+  };
-+  const SkippedShaderLoad& skipped_shader_load(bool pixel) const { return d3d_skipped_load_[pixel]; }
-+  // Changes at each SetSkippedShaderLoad.
-+  uint64_t skipped_shader_load_seq(bool pixel) const { return d3d_skipped_load_seq_[pixel]; }
-+  void SetSkippedShaderLoad(bool pixel, const SkippedShaderLoad& load) {
-+    d3d_skipped_load_[pixel] = load;
-+    ++d3d_skipped_load_seq_[pixel];
-+    d3d_skipped_loads_pending_ = d3d_skipped_load_[0].valid || d3d_skipped_load_[1].valid;
-+  }
-+  void ClearSkippedShaderLoad(bool pixel) {
-+    d3d_skipped_load_[pixel].valid = false;
-+    d3d_skipped_loads_pending_ = d3d_skipped_load_[0].valid || d3d_skipped_load_[1].valid;
-+  }
-+  // The skip mode for the packet being decoded: DL-1.1's in a census-visible buffer, else a later tile's, else 0.
-+  int32_t SkipMode() const;
-+  int32_t SkipModeFast() const {
-+    return (d3d_skip_visible_ | later_tile_skip_) ? SkipMode() : 0;
-+  }
-+
-+  // The records of a batch a backend's ExecuteRecordRegisterRun reads: kRecordRun start count dwords (host order)...,
-+  // kRecordOne index value, kRecordLoadShader and kLoadShaderRecordWords words.
-+  static constexpr uint32_t kRecordRun = 0;
-+  static constexpr uint32_t kRecordOne = 1;
-+  // PD-1.2: an IM_LOAD as data (type, guest address, dword count, microcode
-+  // pointer and hash, 64 bits each) instead of a closure. With kIdentifiedLoad
-+  // as its dword count the pointer is the Shader the decoder identified.
-+  static constexpr uint32_t kRecordLoadShader = 4;
-+  static constexpr size_t kLoadShaderRecordWords = 7;
-+  static constexpr uint32_t kIdentifiedLoad = 0xFFFFFFFFu;
-+
-  private:
-+  bool decoder_capture_hook_ = false;
-+  int32_t draw_tiling_pass_ = -1;
-+  uint64_t d3d_skipped_load_seq_[2] = {};
-+  // Fence words decoded but not stored yet by the recorder, by physical address: a WAIT_REG_MEM on one takes it from
-+  // here (gpu_wait_sees_pending_fences) instead of stopping the decoder until the recorder reaches it. The CPU still
-+  // sees each store in order.
-+  struct PendingFence {
-+    uint32_t word;
-+    uint64_t number;
-+  };
-+  std::mutex pending_fences_mutex_;
-+  std::unordered_map<uint32_t, PendingFence> pending_fences_;
-+  uint64_t pending_fence_number_ = 0;
-+  bool PendingFenceWord(uint32_t physical_address, uint32_t& word);
-+  uint32_t DecodeTimingClass(uint32_t packet) const;
-+
-   // Leaves new elements uninitialized on resize: a register run is resized
-   // into the batch and then overwritten whole, so zeroing it first is wasted
-   // work on the decoder thread.
-@@ -575,14 +697,13 @@ class CommandProcessor {
-   };
-   using RecordWords = std::vector<uint32_t, DefaultInitAllocator<uint32_t>>;
-   struct RecordBatch {
--    // Records: kRecordRun start count dwords (host order)..., kRecordOne index value,
--    // kRecordCall function-index.
-+    // Records: kRecordRun, kRecordOne and kRecordLoadShader (above), kRecordCall function-index.
-     RecordWords words;
-     std::vector<std::function<void()>> fns;
-   };
--  static constexpr uint32_t kRecordRun = 0;
--  static constexpr uint32_t kRecordOne = 1;
-   static constexpr uint32_t kRecordCall = 2;
-+  // An occlusion query's write: sample count address, whether a later tile's.
-+  static constexpr uint32_t kRecordEventWriteZpd = 5;
-   struct DrawRecord {
-     uint32_t packet;
-     uint32_t initiator;
-@@ -593,14 +714,11 @@ class CommandProcessor {
-     uint32_t fused_registers;
-     uint32_t dma_base;
-     uint32_t dma_size;
-+    int32_t tiling_pass;  // TilingPassOfSelect() at the draw's packet
-     IndexBufferInfo index_buffer_info;
-     const char* opcode_name;
-   };
-   static constexpr uint32_t kRecordDraw = 3;
--  // PD-1.2: an IM_LOAD as data (type, guest address, dword count, microcode
--  // pointer and hash, 64 bits each) instead of a closure.
--  static constexpr uint32_t kRecordLoadShader = 4;
--  static constexpr size_t kLoadShaderRecordWords = 7;
-   void ExecuteLoadShaderRecord(const uint32_t* words);
-   // The decoder's last recorded hashed load by shader type (vertex, pixel):
-   // a load repeating it would set the same active shader, so it is not
-@@ -620,15 +738,7 @@ class CommandProcessor {
-   // skips in a later tile of a predicated tiling pass (window y offset set). Its stream is the first tile's again,
-   // so the constants and shaders it would leave are those the first tile left.
-   int32_t later_tile_skip_ = 0;
--  // The skip mode for the packet being decoded: DL-1.1's in a census-visible buffer, else a later tile's, else 0.
--  int32_t SkipMode() const;
--  struct SkippedShaderLoad {
--    bool valid = false;
--    xenos::ShaderType type = xenos::ShaderType::kVertex;
--    uint32_t address = 0;
--    const uint32_t* ucode = nullptr;
--    uint32_t dword_count = 0;
--  } d3d_skipped_load_[2];
-+  SkippedShaderLoad d3d_skipped_load_[2];
-   bool d3d_skipped_loads_pending_ = false;
-   // The census half of a draw packet; true if the packet was skipped.
-   bool D3dCensusDraw(memory::RingBuffer* reader, uint32_t count);
 diff --git a/include/rex/platform.h b/include/rex/platform.h
 index 4ebaddab..c1e1976e 100644
 --- a/include/rex/platform.h
@@ -267,225 +75,45 @@ index 4ebaddab..c1e1976e 100644
  #ifndef REX_PLATFORM_MAC
  #define REX_PLATFORM_MAC 0
  #endif
-diff --git a/include/rex/ppc/float_be.h b/include/rex/ppc/float_be.h
-new file mode 100644
-index 00000000..c38766da
---- /dev/null
-+++ b/include/rex/ppc/float_be.h
-@@ -0,0 +1,38 @@
-+// FH1-nx2: written from the descriptions in FH1-nx's tools (the published SDK branch lacks this header, which the post-codegen
-+// steps and the app include). See tools/float_loads.py and tools/single_stores.py.
-+#pragma once
-+
-+#include <bit>
-+#include <cstdint>
-+#include <cstring>
-+
-+#if defined(__aarch64__)
-+#include <arm_neon.h>
-+#endif
-+
-+namespace rex::ppc {
-+
-+// A big-endian double, swapped in the vector unit (ldr d; rev64) instead of through a general register.
-+[[gnu::always_inline]] inline double DoubleFromBigEndian(const void* p) noexcept {
-+#if defined(__aarch64__)
-+  return vget_lane_f64(vreinterpret_f64_u8(vrev64_u8(vld1_u8(static_cast<const uint8_t*>(p)))), 0);
-+#else
-+  uint64_t v;
-+  std::memcpy(&v, p, sizeof(v));
-+  return std::bit_cast<double>(__builtin_bswap64(v));
-+#endif
-+}
-+
-+// A single stored big-endian (rev32; str s).
-+[[gnu::always_inline]] inline void FloatToBigEndian(void* p, float v) noexcept {
-+#if defined(__aarch64__)
-+  const float32x2_t swapped = vreinterpret_f32_u8(vrev32_u8(vreinterpret_u8_f32(vdup_n_f32(v))));
-+  const float out = vget_lane_f32(swapped, 0);
-+  std::memcpy(p, &out, sizeof(out));
-+#else
-+  const uint32_t out = __builtin_bswap32(std::bit_cast<uint32_t>(v));
-+  std::memcpy(p, &out, sizeof(out));
-+#endif
-+}
-+
-+}  // namespace rex::ppc
-diff --git a/include/rex/ppc/fma_single.h b/include/rex/ppc/fma_single.h
-new file mode 100644
-index 00000000..8ae7e3ad
---- /dev/null
-+++ b/include/rex/ppc/fma_single.h
-@@ -0,0 +1,36 @@
-+// FH1-nx2: written from the descriptions in FH1-nx's tools (the published SDK branch lacks this header, which the post-codegen
-+// steps and the app include). See tools/fma_single.py and tools/single_floats.py.
-+#pragma once
-+
-+#include <bit>
-+#include <cmath>
-+#include <cstdint>
-+
-+namespace rex::ppc {
-+
-+// Whether a double is exactly a single (a NaN counts when its payload fits).
-+[[gnu::always_inline]] inline bool IsExactSingle(double a) noexcept {
-+  return std::bit_cast<uint64_t>(double(float(a))) == std::bit_cast<uint64_t>(a);
-+}
-+
-+// fmadds with inputs that are known to be singles: rounded once, as the Xenon does.
-+[[gnu::always_inline]] inline double FmaddsSingleKnown(double a, double b, double c) noexcept {
-+  return double(__builtin_fmaf(float(a), float(b), float(c)));
-+}
-+
-+// fmadds: the single-precision operation when the three inputs are singles, the double one rounded again otherwise.
-+[[gnu::always_inline]] inline double FmaddsSingle(double a, double b, double c) noexcept {
-+  if (IsExactSingle(a) && IsExactSingle(b) && IsExactSingle(c)) [[likely]] {
-+    return FmaddsSingleKnown(a, b, c);
-+  }
-+  return double(float(__builtin_fma(a, b, c)));
-+}
-+
-+// fadds / fsubs / fmuls / fdivs with inputs that are known to be singles: in float, the same bits as in double and
-+// rounded.
-+[[gnu::always_inline]] inline double AddSingleKnown(double a, double b) noexcept { return double(float(a) + float(b)); }
-+[[gnu::always_inline]] inline double SubSingleKnown(double a, double b) noexcept { return double(float(a) - float(b)); }
-+[[gnu::always_inline]] inline double MulSingleKnown(double a, double b) noexcept { return double(float(a) * float(b)); }
-+[[gnu::always_inline]] inline double DivSingleKnown(double a, double b) noexcept { return double(float(a) / float(b)); }
-+
-+}  // namespace rex::ppc
-diff --git a/include/rex/ppc/memcalls.h b/include/rex/ppc/memcalls.h
-index ca952dc8..73a9baa6 100644
---- a/include/rex/ppc/memcalls.h
-+++ b/include/rex/ppc/memcalls.h
-@@ -22,7 +22,7 @@ namespace rex::ppc {
- /// guest addresses can be the same memory), and not wrapping around 4 GB. Anything else runs the original routine.
- template <uint32_t N>
- [[gnu::always_inline]] inline bool PlainRange(uint32_t x) noexcept {
--  static_assert(N >= 1 && N <= 64);
-+  static_assert(N >= 1 && N <= 256);
-   const uint32_t e = x + (N - 1);
-   if (e < x) return false;
-   if (x < 0x7F000000u) return e < 0x7F000000u;
-@@ -43,12 +43,23 @@ template <uint32_t N>
-   return uint64_t(uint32_t(slot + 7u - dst)) < uint64_t(N) + 7u;
- }
+diff --git a/include/rex/ppc/byte_loops.h b/include/rex/ppc/byte_loops.h
+index 071649d3..4fb2b2d9 100644
+--- a/include/rex/ppc/byte_loops.h
++++ b/include/rex/ppc/byte_loops.h
+@@ -21,6 +21,10 @@ namespace rex::ppc {
+ [[gnu::always_inline]] inline const uint8_t* ByteHost(const uint8_t* base, uint32_t ea) {
+ #if defined(_WIN32)
+   return base + ea + (ea >= 0xE0000000u ? 0x1000u : 0u);
++#elif defined(__SWITCH2__)
++  // FH1-nx2: one copy of physical memory (rex::memory::detail::PhysicalHostOffset).
++  return base + ea +
++         (ea >= 0xE0000000u ? 0ull - 0x40000000ull + 0x1000ull : ea >= 0xC0000000u ? 0ull - 0x20000000ull : 0ull);
+ #else
+   return base + ea;
+ #endif
+diff --git a/include/rex/ppc/vec_unaligned_loads.h b/include/rex/ppc/vec_unaligned_loads.h
+index 2ee184fa..e2f11c45 100644
+--- a/include/rex/ppc/vec_unaligned_loads.h
++++ b/include/rex/ppc/vec_unaligned_loads.h
+@@ -19,6 +19,10 @@ namespace rex::ppc {
+ [[gnu::always_inline]] inline const uint8_t* VecHost(const uint8_t* base, uint32_t ea) {
+ #if defined(_WIN32)
+   return base + ea + (ea >= 0xE0000000u ? 0x1000u : 0u);
++#elif defined(__SWITCH2__)
++  // FH1-nx2: one copy of physical memory (rex::memory::detail::PhysicalHostOffset).
++  return base + ea +
++         (ea >= 0xE0000000u ? 0ull - 0x40000000ull + 0x1000ull : ea >= 0xC0000000u ? 0ull - 0x20000000ull : 0ull);
+ #else
+   return base + ea;
+ #endif
+@@ -26,7 +30,7 @@ namespace rex::ppc {
  
--/// N bytes, 1 <= N <= 64, every load before every store (two to eight loads and as many stores, overlapping where N
--/// is not a power of two).
-+/// N bytes, 1 <= N <= 256. Up to 64, every load before every store (two to eight loads and as many stores, overlapping
-+/// where N is not a power of two). Above, 32 bytes at a time forwards, with the last 32 loaded first: what memmove gives
-+/// unless dst > src and they overlap, which CopySmears() sends to the original.
- template <uint32_t N>
- [[gnu::always_inline]] inline void CopyConst(uint8_t* d, const uint8_t* s) noexcept {
--  static_assert(N >= 1 && N <= 64);
--  if constexpr (N > 32) {
-+  static_assert(N >= 1 && N <= 256);
-+  if constexpr (N > 64) {
-+    struct Block { uint8_t b[32]; };
-+    Block tail;
-+    __builtin_memcpy(&tail, s + N - 32, 32);
-+    for (uint32_t i = 0; i < N - 32; i += 32) {
-+      Block t;
-+      __builtin_memcpy(&t, s + i, 32);
-+      __builtin_memcpy(d + i, &t, 32);
-+    }
-+    __builtin_memcpy(d + N - 32, &tail, 32);
-+  } else if constexpr (N > 32) {
-     uint8_t a[16], b[16], c[16], e[16];
-     __builtin_memcpy(a, s, 16);
-     __builtin_memcpy(b, s + 16, 16);
-diff --git a/include/rex/ppc/vec_batch1.h b/include/rex/ppc/vec_batch1.h
-new file mode 100644
-index 00000000..95a24217
---- /dev/null
-+++ b/include/rex/ppc/vec_batch1.h
-@@ -0,0 +1,56 @@
-+// FH1-nx2: written from the descriptions in FH1-nx's tools (the published SDK branch lacks this header, which the post-codegen
-+// steps and the app include). See tools/vec_cvt_fixed.py and tools/vec_shift_whole.py.
-+#pragma once
-+
-+#include <rex/ppc/intrinsics.h>
-+
-+#include <cstdint>
-+
-+#if defined(__aarch64__)
-+#include <arm_neon.h>
-+#endif
-+
-+namespace rex::ppc {
-+
-+#if defined(__aarch64__)
-+// vcfsx / vcfux with a scale of 2^-n (1 <= n <= 31): one fixed-point conversion.
-+template <int n>
-+[[gnu::always_inline]] inline simde__m128 VcfsxN(simde__m128i x) noexcept {
-+  return simde__m128_from_neon_f32(vcvtq_n_f32_s32(simde__m128i_to_neon_i32(x), n));
-+}
-+template <int n>
-+[[gnu::always_inline]] inline simde__m128 VcfuxN(simde__m128i x) noexcept {
-+  return simde__m128_from_neon_f32(vcvtq_n_f32_u32(simde__m128i_to_neon_u32(x), n));
-+}
-+// vsrw / vsraw: each word by the low five bits of its count's word.
-+[[gnu::always_inline]] inline simde__m128i VecSrw(simde__m128i a, simde__m128i b) noexcept {
-+  const int32x4_t count = vandq_s32(simde__m128i_to_neon_i32(b), vdupq_n_s32(31));
-+  return simde__m128i_from_neon_u32(vshlq_u32(simde__m128i_to_neon_u32(a), vnegq_s32(count)));
-+}
-+[[gnu::always_inline]] inline simde__m128i VecSraw(simde__m128i a, simde__m128i b) noexcept {
-+  const int32x4_t count = vandq_s32(simde__m128i_to_neon_i32(b), vdupq_n_s32(31));
-+  return simde__m128i_from_neon_i32(vshlq_s32(simde__m128i_to_neon_i32(a), vnegq_s32(count)));
-+}
-+// A left shift with counts of 0 to 31 (the caller masked them).
-+[[gnu::always_inline]] inline simde__m128i VecSllv31(simde__m128i a, simde__m128i n) noexcept {
-+  return simde__m128i_from_neon_u32(vshlq_u32(simde__m128i_to_neon_u32(a), simde__m128i_to_neon_i32(n)));
-+}
-+#else
-+template <int n>
-+inline simde__m128 VcfsxN(simde__m128i x) noexcept {
-+  return simde_mm_mul_ps(simde_mm_cvtepi32_ps(x), simde_mm_set1_ps(1.0f / float(uint32_t(1) << n)));
-+}
-+template <int n>
-+inline simde__m128 VcfuxN(simde__m128i x) noexcept {
-+  return simde_mm_mul_ps(rex::ppc::simde_mm_cvtepu32_ps_(x), simde_mm_set1_ps(1.0f / float(uint32_t(1) << n)));
-+}
-+inline simde__m128i VecSrw(simde__m128i a, simde__m128i b) noexcept {
-+  return simde_mm_srlv_epi32(a, simde_mm_and_si128(b, simde_mm_set1_epi32(31)));
-+}
-+inline simde__m128i VecSraw(simde__m128i a, simde__m128i b) noexcept {
-+  return simde_mm_srav_epi32(a, simde_mm_and_si128(b, simde_mm_set1_epi32(31)));
-+}
-+inline simde__m128i VecSllv31(simde__m128i a, simde__m128i n) noexcept { return simde_mm_sllv_epi32(a, n); }
-+#endif
-+
-+}  // namespace rex::ppc
-diff --git a/include/rex/ppc/vec_lane.h b/include/rex/ppc/vec_lane.h
-new file mode 100644
-index 00000000..5b9c37f4
---- /dev/null
-+++ b/include/rex/ppc/vec_lane.h
-@@ -0,0 +1,24 @@
-+// FH1-nx2: written from the descriptions in FH1-nx's tools (the published SDK branch lacks this header, which the post-codegen
-+// steps and the app include). See tools/vec_lane_index.py.
-+#pragma once
-+
-+#include <cstdint>
-+#include <cstring>
-+
-+namespace rex::ppc {
-+
-+// Lane i of a vector register, read from its two halves: with a run-time index the compiler would store the register to
-+// the stack and load the lane back.
-+[[gnu::always_inline]] inline uint32_t VecLaneU32(const uint32_t (&v)[4], uint32_t i) noexcept {
-+  uint64_t half[2];
-+  std::memcpy(half, v, sizeof(half));
-+  return uint32_t(((i & 2u) ? half[1] : half[0]) >> ((i & 1u) * 32u));
-+}
-+
-+[[gnu::always_inline]] inline uint16_t VecLaneU16(const uint16_t (&v)[8], uint32_t i) noexcept {
-+  uint64_t half[2];
-+  std::memcpy(half, v, sizeof(half));
-+  return uint16_t(((i & 4u) ? half[1] : half[0]) >> ((i & 3u) * 16u));
-+}
-+
-+}  // namespace rex::ppc
+ // The 16 bytes at guest address ea as they lie in memory: the bytes lvlx at ea and lvrx at ea + 16 read between them.
+ [[gnu::always_inline]] inline simde__m128i LoadBlockUnaligned(const uint8_t* base, uint32_t ea) {
+-#if defined(_WIN32)
++#if defined(_WIN32) || defined(__SWITCH2__)
+   if (((ea ^ (ea + 15u)) >> 29) != 0) [[unlikely]] {  // across the view's border (or the address space's end)
+     uint8_t b[16];
+     for (uint32_t k = 0; k < 16; ++k) b[k] = *VecHost(base, ea + k);
 diff --git a/include/rex/system/xfile.h b/include/rex/system/xfile.h
 index 8b164c50..bc361ffb 100644
 --- a/include/rex/system/xfile.h
@@ -500,14 +128,14 @@ index 8b164c50..bc361ffb 100644
      X_FILE_DIRECTORY_INFORMATION* right;
      do {
 diff --git a/include/rex/system/xmemory.h b/include/rex/system/xmemory.h
-index b3cc252f..4106604d 100644
+index 572feb70..6e8f85b1 100644
 --- a/include/rex/system/xmemory.h
 +++ b/include/rex/system/xmemory.h
 @@ -52,7 +52,20 @@ namespace rex::memory::detail {
  ///                     distributions and devices) do. A build with
  ///                     REX_PHYSICAL_HEAP_4K_PAGES assumes 4KB and refuses to
  ///                     run on anything else.
--#if REX_PLATFORM_WIN32 || REX_PLATFORM_MAC || defined(REX_PHYSICAL_HEAP_4K_PAGES)
+-#if REX_PLATFORM_WIN32 || REX_PLATFORM_MAC || REX_PLATFORM_SWITCH || defined(REX_PHYSICAL_HEAP_4K_PAGES)
 +///   - Switch 2 (FH1-nx2): one memory cannot be seen at two addresses, so
 +///                     there is one host copy of physical memory, at
 +///                     membase + 0xA0000000, and the windows at 0xC0000000
@@ -521,7 +149,7 @@ index b3cc252f..4106604d 100644
 +}
 +/// Host bytes of the guest space: up to the end of physical memory seen from 0xE0000000.
 +constexpr u64 kFoldedGuestSize = 0xC0001000ull;
-+#elif REX_PLATFORM_WIN32 || REX_PLATFORM_MAC || defined(REX_PHYSICAL_HEAP_4K_PAGES)
++#elif REX_PLATFORM_WIN32 || REX_PLATFORM_MAC || REX_PLATFORM_SWITCH || defined(REX_PHYSICAL_HEAP_4K_PAGES)
  constexpr u32 PhysicalHostOffset([[maybe_unused]] u32 guest_addr) noexcept {
  #if REX_PLATFORM_MAC && defined(__aarch64__)
    return (guest_addr >= 0xE0000000u) ? 0x1000u : 0u;
@@ -549,7 +177,7 @@ index b3cc252f..4106604d 100644
    MarkStoreCards(guest, length > 0xFFFFFFFFull ? 0xFFFFFFFFu : u32(length));
  }
  
-@@ -474,6 +496,8 @@ class Memory {
+@@ -477,6 +499,8 @@ class Memory {
        host_address += heap->host_address_offset();
      }
      return reinterpret_cast<T>(host_address);
@@ -558,26 +186,11 @@ index b3cc252f..4106604d 100644
  #else
      // sa2-nx (2026-10-12): no heap has a host offset on this platform (detail::PhysicalHostOffset, the constant the
      // recompiled code adds for the same translation, is 0; PhysicalHeap::Initialize checks that every heap agrees
-diff --git a/include/rex/ui/imgui_dialog.h b/include/rex/ui/imgui_dialog.h
-index a7ab6b30..bc877eeb 100644
---- a/include/rex/ui/imgui_dialog.h
-+++ b/include/rex/ui/imgui_dialog.h
-@@ -39,6 +39,10 @@ class ImGuiDialog {
- 
-   void Draw();
- 
-+  // Whether it needs a new frame all the time (an interactive dialog). An overlay drawn with the title's own frames
-+  // returns false: a repaint of its own would be one more present.
-+  virtual bool RepaintsContinuously() const { return true; }
-+
-  protected:
-   ImGuiDialog(ImGuiDrawer* imgui_drawer);
- 
 diff --git a/resources/templates/codegen/pch_h.inja b/resources/templates/codegen/pch_h.inja
-index 8d39f264..f2ce4986 100644
+index 9cbb5c61..74b09577 100644
 --- a/resources/templates/codegen/pch_h.inja
 +++ b/resources/templates/codegen/pch_h.inja
-@@ -160,7 +160,14 @@ extern const PPCFuncMapping PPCFuncMappings[];
+@@ -161,7 +161,14 @@ extern const PPCFuncMapping PPCFuncMappings[];
  // FH1-nx (2026-11-04): Horizon maps with 4 KB pages and granularity, so the Switch runtime always picks offset 0
  // (PhysicalHeap::Initialize stops the game otherwise). As a run-time variable it cost every computed guest access a
  // compare and a branch (832,356 of them in the ELF).
@@ -594,10 +207,10 @@ index 8d39f264..f2ce4986 100644
  #define REX_PHYS_HOST_OFFSET(addr) 0u
  #elif REX_PLATFORM_MAC
 diff --git a/src/core/CMakeLists.txt b/src/core/CMakeLists.txt
-index 6b44b832..aa8121fd 100644
+index 90c3277d..5d664a7a 100644
 --- a/src/core/CMakeLists.txt
 +++ b/src/core/CMakeLists.txt
-@@ -73,12 +73,17 @@ elseif(REXGLUE_PLATFORM_SWITCH)
+@@ -79,12 +79,17 @@ elseif(REXGLUE_PLATFORM_SWITCH)
          dynlib_switch.cpp             # an NRO has no dlopen
          exception_handler_switch.cpp  # a single __libnx_exception_handler
          fiber_switch.cpp              # context switch in assembly, without ucontext
@@ -617,8 +230,21 @@ index 6b44b832..aa8121fd 100644
  elseif(UNIX)
      # Linux and macOS/Darwin share the POSIX sources; Darwin-specific behavior
      # is selected inside them with #if defined(__APPLE__).
+diff --git a/src/core/clock.cpp b/src/core/clock.cpp
+index dd31bf3a..9854a34f 100644
+--- a/src/core/clock.cpp
++++ b/src/core/clock.cpp
+@@ -177,7 +177,7 @@ inline uint64_t ScaleTicks(uint64_t delta, uint64_t num, uint64_t den, uint64_t
+   if (delta <= max_safe_delta) [[likely]] {
+     return (delta * num) / den;
+   }
+-#if defined(__SIZEOF_INT128__)
++#if defined(__SIZEOF_INT128__) && !defined(_WIN32)  // clang on Windows links no __udivti3
+   return static_cast<uint64_t>((static_cast<unsigned __int128>(delta) * num) / den);
+ #else
+   return (delta / den) * num + ((delta % den) * num) / den;
 diff --git a/src/core/exception_handler_switch.cpp b/src/core/exception_handler_switch.cpp
-index bc133573..c4e19cb1 100644
+index 519a4384..89d5e8f3 100644
 --- a/src/core/exception_handler_switch.cpp
 +++ b/src/core/exception_handler_switch.cpp
 @@ -82,9 +82,13 @@
@@ -646,16 +272,16 @@ index bc133573..c4e19cb1 100644
  /*
   * The exception slots: one stack and one dump per thread faulting at the same time. See the header.
   * The sizes are powers of two on purpose, so the assembly reaches slot N with a shift rather than a
-@@ -421,6 +429,8 @@ __asm__(".text\n"
-         "    b    .\n"
-         ".size RexExceptionReturnEntry, .-RexExceptionReturnEntry\n");
+@@ -427,6 +435,8 @@ __asm__(".pushsection .text.unlikely.rex_exception_entry, \"ax\", %progbits\n"
+         ".size RexExceptionReturnEntry, .-RexExceptionReturnEntry\n"
+         ".popsection\n");
  
 +#endif  // !REX_PLATFORM_SWITCH2
 +
  /*
   * A first boot went back to the HOME menu right after creating the GPU threads: no error on
   * screen, no Atmosphere report and the log cut off abruptly. The previous stop (a brk inside the
-@@ -577,8 +587,14 @@ extern "C" void RexSwitchCrashLog(const char* reason, const ThreadExceptionDump*
+@@ -585,8 +595,14 @@ extern "C" void RexSwitchCrashLog(const char* reason, const ThreadExceptionDump*
               "far in region 0x%016" PRIx64 "+0x%" PRIx64 " type 0x%x permissions 0x%x\n",
               fm.addr, fm.size, fm.type, fm.perm);
      }
@@ -671,7 +297,7 @@ index bc133573..c4e19cb1 100644
        Append(b, "far inside the guest memory: 0x%08" PRIx64 "\n", ctx->far.x - gm);
      }
      for (int i = 0; i < 29; ++i) {
-@@ -621,6 +637,28 @@ extern "C" void RexSwitchCrashLog(const char* reason, const ThreadExceptionDump*
+@@ -629,6 +645,29 @@ extern "C" void RexSwitchCrashLog(const char* reason, const ThreadExceptionDump*
    busy.clear();
  }
  
@@ -682,6 +308,7 @@ index bc133573..c4e19cb1 100644
 +alignas(16) uint8_t __nx_exception_stack[0x10000];
 +uint64_t __nx_exception_stack_size = sizeof(__nx_exception_stack);
 +void RexSwitchNeonProbe(void) {}
++void RexSpecLoadReport(FILE*) {}  // no guess can fault: the whole guest space is there (memory_switch2.cpp)
 +}
 +
 +namespace rex::arch {
@@ -700,7 +327,7 @@ index bc133573..c4e19cb1 100644
  namespace rex::arch {
  
  static_assert(sizeof(vec128_t) == 16, "vec128_t is no longer 16 bytes");
-@@ -1162,4 +1200,6 @@ extern "C" void __libnx_exception_handler(ThreadExceptionDump* ctx) {
+@@ -1254,4 +1293,6 @@ extern "C" void __libnx_exception_handler(ThreadExceptionDump* ctx) {
    rex::arch::HandleSwitchException(ctx);
  }
  
@@ -876,10 +503,10 @@ index 00000000..fb75b21f
 +
 +}  // namespace rex::memory
 diff --git a/src/core/threading_switch.cpp b/src/core/threading_switch.cpp
-index 840fdd84..068b4dc8 100644
+index dbfb38f1..6c9c230d 100644
 --- a/src/core/threading_switch.cpp
 +++ b/src/core/threading_switch.cpp
-@@ -67,6 +67,18 @@ REXCVAR_DEFINE_STRING(switch_forwarder_program_id, "", "Switch",
+@@ -86,6 +86,18 @@ REXCVAR_DEFINE_INT32(switch_nv_map_retry_ms, 500, "Switch",
  
  namespace {
  
@@ -898,7 +525,7 @@ index 840fdd84..068b4dc8 100644
  /*
   * Registry pthread_t -> Horizon Handle.
   *
-@@ -151,7 +163,7 @@ int pthread_setaffinity_np(pthread_t thread, size_t size, const cpu_set_t* set)
+@@ -170,7 +182,7 @@ int pthread_setaffinity_np(pthread_t thread, size_t size, const cpu_set_t* set)
     * POSIX API being imitated asks for.
     */
    s32 preferred = -1;
@@ -907,7 +534,7 @@ index 840fdd84..068b4dc8 100644
      if (set->bits & (1ull << i)) { preferred = i; break; }
    }
    if (preferred < 0)
-@@ -161,7 +173,7 @@ int pthread_setaffinity_np(pthread_t thread, size_t size, const cpu_set_t* set)
+@@ -180,7 +192,7 @@ int pthread_setaffinity_np(pthread_t thread, size_t size, const cpu_set_t* set)
     * Only 4 cores exist. Asking for more is not a caller error (the SDK
     * passes 64-bit masks), so it is trimmed silently.
     */
@@ -916,7 +543,7 @@ index 840fdd84..068b4dc8 100644
  
    if (R_FAILED(svcSetThreadCoreMask(h, preferred, mask)))
      return EPERM;
-@@ -341,7 +353,7 @@ bool RexSwitchSetThreadMaskOf(void* native_handle, int preferred, unsigned long
+@@ -369,7 +381,7 @@ bool RexSwitchSetThreadMaskOf(void* native_handle, int preferred, unsigned long
    static_assert(sizeof(thread) == sizeof(native_handle));
    std::memcpy(&thread, &native_handle, sizeof(thread));
    const RexSwitchHandle h = RexSwitchHandleFor(thread);
@@ -925,7 +552,7 @@ index 840fdd84..068b4dc8 100644
    if (h == REX_SWITCH_INVALID_HANDLE || m == 0 || preferred < 0 || !(m & (u64(1) << preferred))) return false;
    return R_SUCCEEDED(svcSetThreadCoreMask(h, preferred, m));
  }
-@@ -358,7 +370,7 @@ bool RexSwitchSetCurrentThreadMask(int preferred, unsigned long long mask) {
+@@ -386,7 +398,7 @@ bool RexSwitchSetCurrentThreadMask(int preferred, unsigned long long mask) {
      }
      h = CUR_THREAD_HANDLE;
    }
@@ -934,7 +561,7 @@ index 840fdd84..068b4dc8 100644
    if (m == 0 || preferred < 0 || !(m & (u64(1) << preferred))) {
      return false;
    }
-@@ -417,9 +429,16 @@ void RexSwitchDescribeThreadFailure(size_t stack_size, char* out, size_t out_len
+@@ -445,9 +457,16 @@ void RexSwitchDescribeThreadFailure(size_t stack_size, char* out, size_t out_len
    void* probe = memalign(0x1000, block);
    const bool heap_ok = probe != nullptr;
    free(probe);
@@ -951,7 +578,7 @@ index 840fdd84..068b4dc8 100644
    // 2. Room for the stack's mirror in the stack region (then svcMapMemory).
    virtmemLock();
    void* const mirror = virtmemFindStack(block, 0x4000);
-@@ -427,17 +446,19 @@ void RexSwitchDescribeThreadFailure(size_t stack_size, char* out, size_t out_len
+@@ -455,17 +474,19 @@ void RexSwitchDescribeThreadFailure(size_t stack_size, char* out, size_t out_len
    // 3. A kernel thread slot (svcCreateThread).
    s64 threads_now = -1;
    s64 threads_cap = -1;
@@ -972,7 +599,7 @@ index 840fdd84..068b4dc8 100644
             mirror != nullptr ? "has room" : "is FULL", (long long)threads_now, (long long)threads_cap);
  }
  
-@@ -455,7 +476,7 @@ void RexSwitchDescribeThreadFailure(size_t stack_size, char* out, size_t out_len
+@@ -483,7 +504,7 @@ void RexSwitchDescribeThreadFailure(size_t stack_size, char* out, size_t out_len
   */
  namespace {
  std::atomic<int> g_sys_state{0};  // 0: not read yet, 1: read
@@ -981,7 +608,7 @@ index 840fdd84..068b4dc8 100644
  std::atomic<int> g_system_core{-1};     // 3 when granted and switch_system_core >= 1
  std::atomic<int> g_system_mode{0};
  std::atomic<unsigned> g_strip_mask{0};  // bits taken out of multi-core masks
-@@ -464,11 +485,15 @@ std::mutex g_sys_mutex;
+@@ -493,11 +514,15 @@ std::mutex g_sys_mutex;
  void ReadSystemCore(bool with_cvar) {
    u64 mask = 0;
    if (R_FAILED(svcGetInfo(&mask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0)) || mask == 0) {
@@ -999,7 +626,7 @@ index 840fdd84..068b4dc8 100644
    // Before the cvars are parsed (a thread made before main): the default layout.
    const int mode = top < 0 ? 0 : (with_cvar ? int(REXCVAR_GET(switch_system_core)) : 1);
    g_process_mask.store(unsigned(mask), std::memory_order_relaxed);
-@@ -492,7 +517,7 @@ std::string g_npdm_status = "not checked";
+@@ -522,7 +547,7 @@ std::string g_npdm_status = "not checked";
  struct IdleSample {
    std::atomic<u64> idle{0}, at{0};
  };
@@ -1008,7 +635,7 @@ index 840fdd84..068b4dc8 100644
  }  // namespace
  
  Result __real_svcSetThreadCoreMask(Handle handle, s32 preferred_core, u32 affinity_mask);
-@@ -562,7 +587,7 @@ void RexSwitchSampleCoreIdle(void) {
+@@ -592,7 +617,7 @@ void RexSwitchSampleCoreIdle(void) {
    if (now - last_try.load(std::memory_order_relaxed) < armNsToTicks(100000000ull)) return;  // 100 ms
    last_try.store(now, std::memory_order_relaxed);
    const int core = int(svcGetCurrentProcessorNumber());
@@ -1017,7 +644,7 @@ index 840fdd84..068b4dc8 100644
    IdleSample& s = g_idle[core];
    u64 idle = 0;
    // Only the calling thread's own core can be asked (no handle; sub-type: that core).
-@@ -596,6 +621,10 @@ static bool SphairaForwarderOfThisNro(u64 program) {
+@@ -626,6 +651,10 @@ static bool SphairaForwarderOfThisNro(u64 program) {
  }
  
  int RexSwitchEnsureForwarderNpdm(void) {
@@ -1028,7 +655,7 @@ index 840fdd84..068b4dc8 100644
    const std::string want_text = REXCVAR_GET(switch_forwarder_program_id);
    if (!REXCVAR_GET(switch_forwarder_npdm)) {
      g_npdm_status = "off (switch_forwarder_npdm)";
-@@ -655,7 +684,7 @@ void RexSwitchSystemCoreDescribe(char* out, size_t out_len) {
+@@ -765,7 +794,7 @@ void RexSwitchSystemCoreDescribe(char* out, size_t out_len) {
  }
  
  bool RexSwitchCoreIdleSample(int core, unsigned long long* idle_ticks, unsigned long long* at_ticks) {
@@ -1037,540 +664,11 @@ index 840fdd84..068b4dc8 100644
    const IdleSample& s = g_idle[core];
    const u64 at = s.at.load(std::memory_order_acquire);
    if (at == 0) return false;
-diff --git a/src/graphics/command_processor.cpp b/src/graphics/command_processor.cpp
-index 982ee57e..73dde413 100644
---- a/src/graphics/command_processor.cpp
-+++ b/src/graphics/command_processor.cpp
-@@ -68,6 +68,9 @@ REXCVAR_DEFINE_BOOL(vsync, true, "GPU", "Enable vertical sync");
- // commands thread, its bottleneck; yielding first ends those waits sooner
- // (NP-9.3: race frames 16.76-16.92 against 17.05-17.23 ms mean over three
- // interleaved pairs).
-+REXCVAR_DEFINE_BOOL(gpu_wait_sees_pending_fences, true, "GPU",
-+                    "With gpu_record_thread, a WAIT_REG_MEM on a fence word the recorder has not stored yet sees "
-+                    "that word instead of stopping the decoder until the recorder reaches it");
- REXCVAR_DEFINE_BOOL(gpu_record_thread, false, "GPU",
-                     "Split the GPU commands thread: decode the guest's command stream on one "
-                     "thread while a second applies register writes and records draws "
-@@ -500,10 +503,11 @@ void CommandProcessor::WorkerThreadMain() {
-         write_ptr_index = write_ptr_index_.load();
-       } while (worker_running_ && !pending_any_ &&
-                (write_ptr_index == 0xBAADF00D || read_ptr_index_ == write_ptr_index));
--      PERF_counter_add(kGpuThreadIdleNs,
--                       std::chrono::duration_cast<std::chrono::nanoseconds>(
--                           std::chrono::steady_clock::now() - idle_start)
--                           .count());
-+      const int64_t idle_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-+                                  std::chrono::steady_clock::now() - idle_start)
-+                                  .count();
-+      PERF_counter_add(kGpuThreadIdleNs, idle_ns);
-+      decoder_idle_ns_.fetch_add(uint64_t(idle_ns), std::memory_order_relaxed);
-       if (!record_split_) {
-         ReturnFromWait();
-       }
-@@ -600,11 +604,16 @@ void CommandProcessor::RecordThreadMain() {
-           record_done_.notify_all();
-           notify_done = false;
-         }
--        read_cpu(std::chrono::steady_clock::now());
-+        const auto idle_start = std::chrono::steady_clock::now();
-+        read_cpu(idle_start);
-         lock.lock();
-         record_recorder_waiting_ = true;
-         record_ready_.wait(lock, [this]() { return record_stop_ || !record_queue_.empty(); });
-         record_recorder_waiting_ = false;
-+        recorder_idle_ns_.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
-+                                                 std::chrono::steady_clock::now() - idle_start)
-+                                                 .count()),
-+                                    std::memory_order_relaxed);
-       }
-       if (record_queue_.empty()) {
-         lock.unlock();
-@@ -642,6 +651,12 @@ void CommandProcessor::ExecuteRecordBatch(RecordBatch& batch) {
-     return;
-   }
-   for (size_t i = 0; i < count;) {
-+    if (words[i] == kRecordRun || words[i] == kRecordOne || words[i] == kRecordLoadShader) {
-+      if (const size_t done = ExecuteRecordRegisterRun(words + i, count - i)) {
-+        i += done;
-+        continue;
-+      }
-+    }
-     switch (words[i]) {
-       case kRecordRun: {
-         const uint32_t start = words[i + 1];
-@@ -667,6 +682,10 @@ void CommandProcessor::ExecuteRecordBatch(RecordBatch& batch) {
-         ExecuteLoadShaderRecord(words + i + 1);
-         i += 1 + kLoadShaderRecordWords;
-         break;
-+      case kRecordEventWriteZpd:
-+        ExecuteEventWriteZpd(words[i + 1], words[i + 2] != 0);
-+        i += 3;
-+        break;
-       default:
-         assert_always();
-         return;
-@@ -751,6 +770,12 @@ void CommandProcessor::ExecuteRecordBatchTimed(RecordBatch& batch) {
-         record_calls_ns_ += elapsed(start);
-         ++census->calls;
-         break;
-+      case kRecordEventWriteZpd:
-+        ExecuteEventWriteZpd(words[i + 1], words[i + 2] != 0);
-+        i += 3;
-+        record_calls_ns_ += elapsed(start);
-+        ++census->calls;
-+        break;
-       default:
-         assert_always();
-         return;
-@@ -1015,6 +1040,9 @@ void CommandProcessor::PacketWriteRegister(uint32_t index, uint32_t value) {
-     WriteRegister(index, value);
-     return;
-   }
-+  if (decoder_capture_hook_) [[unlikely]] {
-+    OnDecoderRegisterWrite(index, 1);
-+  }
-   if (index >= XE_GPU_REG_SCRATCH_REG0 && index <= XE_GPU_REG_SCRATCH_REG7) {
-     const uint32_t scratch = index - XE_GPU_REG_SCRATCH_REG0;
-     decode_scratch_writes_.store(decode_scratch_writes_.load(std::memory_order_relaxed) + 1,
-@@ -1066,6 +1094,9 @@ void CommandProcessor::PacketWriteRegistersFromMem(uint32_t start_index, const u
-     WriteRegistersFromMem(start_index, const_cast<uint32_t*>(base), num_registers);
-     return;
-   }
-+  if (decoder_capture_hook_) [[unlikely]] {
-+    OnDecoderRegisterWrite(start_index, num_registers);
-+  }
-   if (decode_pending_scratch_ && start_index <= XE_GPU_REG_SCRATCH_REG7 &&
-       uint64_t(start_index) + num_registers > XE_GPU_REG_SCRATCH_UMSK) {
-     FlushPendingScratchWrites();
-@@ -1129,6 +1160,17 @@ void CommandProcessor::PacketWriteRegistersFromMem(uint32_t start_index, const u
-   RecordRegisterRun(start_index, base, num_registers);
- }
- 
-+void CommandProcessor::PacketWriteRegistersHost(uint32_t start_index, const uint32_t* values,
-+                                                uint32_t num_registers) {
-+  if (!record_split_) {
-+    WriteRegistersHost(start_index, values, num_registers);
-+    return;
-+  }
-+  std::vector<uint32_t> swapped(num_registers);
-+  memory::copy_and_swap(swapped.data(), values, num_registers);
-+  PacketWriteRegistersFromMem(start_index, swapped.data(), num_registers);
-+}
-+
- void CommandProcessor::RecordRegisterRun(uint32_t start_index, const uint32_t* base,
-                                          uint32_t num_registers) {
-   RecordWords& words = record_batch_->words;
-@@ -1231,6 +1273,7 @@ void CommandProcessor::RecordSync() {
-     return;
-   }
-   PublishRecordBatch();
-+  ++decode_counts_.record_syncs;
-   std::unique_lock<std::mutex> lock(record_mutex_);
-   ++record_sync_waiters_;
-   record_done_.wait(lock, [this]() { return record_completed_ == record_published_; });
-@@ -1829,6 +1872,8 @@ IbIdentityStats ib_stats;
- 
- void CommandProcessor::ExecuteIndirectBuffer(uint32_t ptr, uint32_t count) {
-   SCOPE_profile_cpu_f("gpu");
-+  ++decode_counts_.ibs;
-+  decode_counts_.ib_dwords += count;
-   ++trace_ib_depth_;
-   struct DepthGuard {
-     uint32_t& depth;
-@@ -2218,6 +2263,50 @@ bool CommandProcessor::ExecuteHostPackets(const uint32_t* dwords, uint32_t count
-   return true;
- }
- 
-+namespace {
-+// decode_timing_ticks_'s unit: the system counter's ticks on the consoles.
-+uint64_t DecodeTimingTicks() {
-+#if defined(__aarch64__) && REX_PLATFORM_SWITCH
-+  uint64_t ticks;
-+  asm volatile("mrs %0, cntpct_el0" : "=r"(ticks));
-+  return ticks;
-+#else
-+  return uint64_t(std::chrono::steady_clock::now().time_since_epoch().count());
-+#endif
-+}
-+}  // namespace
-+
-+uint32_t CommandProcessor::DecodeTimingClass(uint32_t packet) const {
-+  const uint32_t type = packet >> 30;
-+  if (type == 0) return 0;
-+  if (type != 3) return 6;
-+  switch ((packet >> 8) & 0x7F) {
-+    case PM4_DRAW_INDX:
-+    case PM4_DRAW_INDX_2:
-+      return 1;
-+    case PM4_SET_CONSTANT:
-+    case PM4_SET_CONSTANT2:
-+    case PM4_SET_SHADER_CONSTANTS:
-+    case PM4_LOAD_ALU_CONSTANT:
-+      return 2;
-+    case PM4_IM_LOAD:
-+    case PM4_IM_LOAD_IMMEDIATE:
-+      return 3;
-+    case PM4_SET_BIN_MASK:
-+    case PM4_SET_BIN_MASK_LO:
-+    case PM4_SET_BIN_MASK_HI:
-+    case PM4_SET_BIN_SELECT:
-+    case PM4_SET_BIN_SELECT_LO:
-+    case PM4_SET_BIN_SELECT_HI:
-+      return 4;
-+    case PM4_INDIRECT_BUFFER:
-+    case PM4_INDIRECT_BUFFER_PFD:
-+      return kDecodeTimingClasses;  // its packets are timed themselves
-+    default:
-+      return 5;
-+  }
-+}
-+
- bool CommandProcessor::ExecutePacket(memory::RingBuffer* reader) {
-   // The command stream ahead of this packet, asked for now: the title's Direct3D wrote it on another core, frames
-   // ago for its display lists, and the first load of each packet was the decoder's largest stall (FH1-nx console
-@@ -2264,6 +2353,14 @@ bool CommandProcessor::ExecutePacket(memory::RingBuffer* reader) {
-   }
- 
-   bool result = false;
-+  ++decode_counts_.packets[packet_type];
-+  if (packet_type == 0x03) ++decode_counts_.type3[(packet >> 8) & 0x7F];
-+  uint32_t timing_class = kDecodeTimingClasses;
-+  uint64_t timing_start = 0;
-+  if (decode_timing_.load(std::memory_order_relaxed)) [[unlikely]] {
-+    timing_class = DecodeTimingClass(packet);
-+    timing_start = DecodeTimingTicks();
-+  }
-   switch (packet_type) {
-     case 0x00:
-       result = ExecutePacketType0(reader, packet);
-@@ -2281,6 +2378,10 @@ bool CommandProcessor::ExecutePacket(memory::RingBuffer* reader) {
-       assert_unhandled_case(packet_type);
-       break;
-   }
-+  if (timing_class < kDecodeTimingClasses) [[unlikely]] {
-+    decode_timing_ticks_[timing_class] += DecodeTimingTicks() - timing_start;
-+    ++decode_timing_calls_[timing_class];
-+  }
-   return result;
- }
- 
-@@ -2629,6 +2730,14 @@ bool CommandProcessor::ExecutePacketType3_INTERRUPT(memory::RingBuffer* reader,
- 
-   // generate interrupt from the command stream
-   uint32_t cpu_mask = reader->ReadAndSwap<uint32_t>();
-+  if (decoder_capture_hook_) [[unlikely]] {
-+    OnDecoderInterrupt(cpu_mask);
-+  }
-+  ReplayInterrupt(cpu_mask);
-+  return true;
-+}
-+
-+void CommandProcessor::ReplayInterrupt(uint32_t cpu_mask) {
-   RecordCall([this, cpu_mask]() {
-     if (record_split_) {
-       FlushCpuVisibleResults();
-@@ -2642,7 +2751,6 @@ bool CommandProcessor::ExecutePacketType3_INTERRUPT(memory::RingBuffer* reader,
-     }
-   });
-   PublishRecordBatch();
--  return true;
- }
- 
- bool CommandProcessor::ExecutePacketType3_XE_SWAP(memory::RingBuffer* reader, uint32_t packet,
-@@ -2770,6 +2878,7 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
-     if (is_memory) {
-       value =
-           *reinterpret_cast<uint32_t*>(memory_->TranslatePhysical(poll_reg_addr & ~uint32_t(0x3)));
-+      PendingFenceWord(poll_reg_addr & 0x1FFFFFFC, value);
-       value = xenos::GpuSwap(value, static_cast<xenos::Endian>(poll_reg_addr & 0x3));
-     } else {
-       value = ReadRegisterValue(poll_reg_addr);
-@@ -3049,15 +3158,40 @@ bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_SHD(memory::RingBuffer* re
-     memory::store(memory_->TranslatePhysical(address), data_value);
-     return true;
-   }
--  RecordCall([this, address, data_value]() {
-+  const uint32_t physical = address & 0x1FFFFFFC;
-+  uint64_t number;
-+  {
-+    std::lock_guard<std::mutex> lock(pending_fences_mutex_);
-+    number = ++pending_fence_number_;
-+    pending_fences_[physical] = {data_value, number};
-+  }
-+  RecordCall([this, address, data_value, physical, number]() {
-     FlushCpuVisibleResults();
-     memory::store(memory_->TranslatePhysical(address), data_value);
-     system::SignalGpuWrite();
-+    std::lock_guard<std::mutex> lock(pending_fences_mutex_);
-+    const auto it = pending_fences_.find(physical);
-+    if (it != pending_fences_.end() && it->second.number == number) {
-+      pending_fences_.erase(it);
-+    }
-   });
-   PublishRecordBatch();
-   return true;
- }
- 
-+bool CommandProcessor::PendingFenceWord(uint32_t physical_address, uint32_t& word) {
-+  if (!record_split_ || !REXCVAR_GET(gpu_wait_sees_pending_fences)) {
-+    return false;
-+  }
-+  std::lock_guard<std::mutex> lock(pending_fences_mutex_);
-+  const auto it = pending_fences_.find(physical_address);
-+  if (it == pending_fences_.end()) {
-+    return false;
-+  }
-+  word = it->second.word;
-+  return true;
-+}
-+
- bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_EXT(memory::RingBuffer* reader,
-                                                           uint32_t packet, uint32_t count) {
-   // generate a screen extent event
-@@ -3093,14 +3227,34 @@ bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuffer* re
-   // Writeback initiator.
-   PacketWriteRegister(XE_GPU_REG_VGT_EVENT_INITIATOR, initiator & 0x3F);
- 
-+  const uint32_t sample_count_addr = decode_regs().values[XE_GPU_REG_RB_SAMPLE_COUNT_ADDR];
-+  if (decoder_capture_hook_) [[unlikely]] {
-+    OnDecoderEventWriteZpd(sample_count_addr);
-+  }
-+  ReplayEventWriteZpd(sample_count_addr);
-+  return true;
-+}
-+
-+void CommandProcessor::ReplayEventWriteZpd(uint32_t sample_count_addr) {
-+  if (SupportsRecorderOcclusionQueries()) {
-+    const bool later_tile = IsLaterTileZpd();
-+    if (!record_split_) {
-+      ExecuteEventWriteZpd(sample_count_addr, later_tile);
-+      return;
-+    }
-+    RecordWords& words = record_batch_->words;
-+    words.push_back(kRecordEventWriteZpd);
-+    words.push_back(sample_count_addr);
-+    words.push_back(later_tile);
-+    return;
-+  }
-   // Occlusion queries without host queries: the packet is sent on query
-   // begin and end; report a fixed number of passed samples at the end, which
-   // the title marks by writing the pending sentinel into the report.
-   const uint32_t kQueryFinished = rex::byte_swap(0xFFFFFEED);
--  auto* sample_counts = memory_->TranslatePhysical<xe_gpu_depth_sample_counts*>(
--      register_file_->values[XE_GPU_REG_RB_SAMPLE_COUNT_ADDR]);
-+  auto* sample_counts = memory_->TranslatePhysical<xe_gpu_depth_sample_counts*>(sample_count_addr);
-   if (!sample_counts) {
--    return true;
-+    return;
-   }
-   bool is_end = sample_counts->ZPass_A == kQueryFinished ||
-                 sample_counts->ZPass_B == kQueryFinished ||
-@@ -3112,7 +3266,6 @@ bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuffer* re
-     sample_counts->ZPass_A = fake_sample_count;
-     sample_counts->Total_A = fake_sample_count;
-   }
--  return true;
- }
- 
- bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader, uint32_t packet,
-@@ -3245,6 +3398,7 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader, uint32
-     record.fused_registers = fused_registers;
-     record.dma_base = fused_dma_base;
-     record.dma_size = fused_dma_size;
-+    record.tiling_pass = TilingPassOfSelect();
-     record.index_buffer_info = index_buffer_info;
-     record.opcode_name = opcode_name;
-     if (!record_split_) {
-@@ -3258,6 +3412,9 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader, uint32
-       words.resize(offset + 1 + kDrawRecordWords);
-       words[offset] = kRecordDraw;
-       std::memcpy(words.data() + offset + 1, &record, sizeof(record));
-+      if (decoder_capture_hook_) [[unlikely]] {
-+        OnDecoderDrawRecorded();
-+      }
-       if (++record_batch_draws_ >= 32) {
-         PublishRecordBatch();
-       }
-@@ -3272,6 +3429,7 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader, uint32
- }
- 
- void CommandProcessor::ExecuteDrawRecord(const DrawRecord& record) {
-+  draw_tiling_pass_ = record.tiling_pass;
-   if (record.fused_registers) {
-     // Per-draw registers outside the state epoch and hash, with no write side
-     // effect: stored as WriteRegister would.
-@@ -3414,7 +3572,7 @@ int32_t CommandProcessor::SkipMode() const {
-   if (later_tile_skip_ && TilingPassOfSelect() > 0) {
-     // The backend's own test for a later tile's draw (fh1_dk_graphics.cpp IssueDraw): window y offset not 0.
-     const int32_t window_y =
--        int32_t(((register_file_->values[XE_GPU_REG_PA_SC_WINDOW_OFFSET] >> 16) & 0x7FFF) << 17) >> 17;
-+        int32_t(((decode_regs().values[XE_GPU_REG_PA_SC_WINDOW_OFFSET] >> 16) & 0x7FFF) << 17) >> 17;
-     if (window_y) return later_tile_skip_;
-   }
-   return 0;
-@@ -3458,6 +3616,10 @@ void CommandProcessor::FlushSkippedShaderLoads() {
-   for (SkippedShaderLoad& load : d3d_skipped_load_) {
-     if (!load.valid) continue;
-     load.valid = false;
-+    if (record_split_) {
-+      LoadGuestShader(load.type, load.address, load.dword_count);
-+      continue;
-+    }
-     auto shader = LoadShader(load.type, load.address, load.ucode, load.dword_count);
-     if (load.type == xenos::ShaderType::kVertex) {
-       active_vertex_shader_ = shader;
-@@ -3697,11 +3859,10 @@ bool CommandProcessor::ExecutePacketType3_IM_LOAD(memory::RingBuffer* reader, ui
-     assert_unhandled_case(shader_type);
-     return false;
-   }
--  if (!record_split_ && SkipMode()) {
-+  if ((!record_split_ || SupportsDecoderShaderIdentity()) && SkipMode()) {
-     // DL-1.1: done only if a draw that runs comes before the next load.
--    d3d_skipped_load_[shader_type == xenos::ShaderType::kPixel] = {
--        true, shader_type, addr, memory_->TranslatePhysical<uint32_t*>(addr), size_dwords};
--    d3d_skipped_loads_pending_ = true;
-+    SetSkippedShaderLoad(shader_type == xenos::ShaderType::kPixel,
-+                         {true, shader_type, addr, memory_->TranslatePhysical<uint32_t*>(addr), size_dwords});
-     PERF_counter_inc(kD3dCensusSkippedShaderLoads);
-     return true;
-   }
-@@ -3716,6 +3877,10 @@ void CommandProcessor::LoadGuestShader(xenos::ShaderType shader_type, uint32_t a
-   if (d3d_list_verify_depth_ == trace_ib_depth_) {
-     D3dListVerifyLoad(uint32_t(shader_type), addr, size_dwords);
-   }
-+  if (record_split_ && SupportsDecoderShaderIdentity()) {
-+    RecordIdentifiedShaderPointer(shader_type, IdentifyShaderOnDecoder(shader_type, addr, ucode, size_dwords));
-+    return;
-+  }
-   uint64_t cached_hash = 0;
-   if (d3d_shader_cache_mode_ &&
-       D3dShaderCacheLoad(shader_type, addr, size_dwords, ucode, cached_hash)) {
-@@ -3775,10 +3940,45 @@ void CommandProcessor::LoadGuestShader(xenos::ShaderType shader_type, uint32_t a
-   RecordCall(std::move(load));
- }
- 
-+void CommandProcessor::RecordIdentifiedShaderPointer(xenos::ShaderType shader_type, Shader* shader) {
-+  const bool pixel = shader_type == xenos::ShaderType::kPixel;
-+  const uint64_t pointer = uint64_t(reinterpret_cast<uintptr_t>(shader));
-+  LastShaderLoad& last = decode_last_shader_load_[pixel];
-+  decode_shader_loads_.store(decode_shader_loads_.load(std::memory_order_relaxed) + 1,
-+                             std::memory_order_relaxed);
-+  if (pixel && last.valid && last.dword_count == kIdentifiedLoad && last.hash == pointer) {
-+    decode_shader_loads_skipped_.store(
-+        decode_shader_loads_skipped_.load(std::memory_order_relaxed) + 1,
-+        std::memory_order_relaxed);
-+    return;
-+  }
-+  last = {true, pointer, kIdentifiedLoad};
-+  RecordWords& words = record_batch_->words;
-+  const size_t offset = words.size();
-+  words.resize(offset + 1 + kLoadShaderRecordWords);
-+  uint32_t* entry = words.data() + offset;
-+  entry[0] = kRecordLoadShader;
-+  entry[1] = uint32_t(shader_type);
-+  entry[2] = 0;
-+  entry[3] = kIdentifiedLoad;
-+  std::memcpy(entry + 4, &pointer, sizeof(pointer));
-+  entry[6] = entry[7] = 0;
-+}
-+
- void CommandProcessor::ExecuteLoadShaderRecord(const uint32_t* words) {
-   const auto shader_type = xenos::ShaderType(words[0]);
-   uint64_t ucode_pointer, ucode_hash;
-   std::memcpy(&ucode_pointer, words + 3, sizeof(ucode_pointer));
-+  if (words[2] == kIdentifiedLoad) {
-+    Shader* const identified = reinterpret_cast<Shader*>(uintptr_t(ucode_pointer));
-+    if (shader_type == xenos::ShaderType::kVertex) {
-+      active_vertex_shader_ = identified;
-+    } else {
-+      active_pixel_shader_ = identified;
-+    }
-+    OnIdentifiedShaderLoaded(shader_type, identified);
-+    return;
-+  }
-   std::memcpy(&ucode_hash, words + 5, sizeof(ucode_hash));
-   const uint32_t* ucode = reinterpret_cast<const uint32_t*>(uintptr_t(ucode_pointer));
-   Shader* shader = LoadShaderHashed(shader_type, words[1], ucode, words[2], ucode_hash);
-@@ -3819,6 +4019,12 @@ void CommandProcessor::LoadInlineShader(xenos::ShaderType shader_type, uint32_t
-   if (d3d_list_verify_depth_ == trace_ib_depth_) {
-     D3dListVerifyLoad(uint32_t(shader_type), 0, size_dwords);
-   }
-+  if (record_split_ && SupportsDecoderShaderIdentity()) {
-+    // Identified now: the recorder needs no copy of the microcode.
-+    RecordIdentifiedShaderPointer(shader_type,
-+                                  IdentifyShaderOnDecoder(shader_type, guest_address, ucode_words, size_dwords));
-+    return;
-+  }
-   if (!record_split_) {
-     auto shader =
-         LoadShader(shader_type, guest_address, const_cast<uint32_t*>(ucode_words), size_dwords);
-diff --git a/src/graphics/d3d_draw_path.cpp b/src/graphics/d3d_draw_path.cpp
-index 8021c5e6..40e1a285 100644
---- a/src/graphics/d3d_draw_path.cpp
-+++ b/src/graphics/d3d_draw_path.cpp
-@@ -155,6 +155,7 @@ bool CommandProcessor::D3dDrawType0(memory::RingBuffer* reader, uint32_t packet)
-     return false;
-   }
-   ++w.stats.skipped_packets;
-+  ++d3d_draw_skipped_;
-   reader->AdvanceRead(count * sizeof(uint32_t));
-   return true;
- }
-@@ -221,6 +222,7 @@ bool CommandProcessor::D3dDrawType3(memory::RingBuffer* reader, uint32_t packet,
-       D3dDrawApplyState(w.description);
-       D3dDrawIssue(w.description, packet);
-       ++w.stats.drawn;
-+      ++d3d_draw_drawn_;
-       d3d_draw_open_ = false;
-       return true;
-     case PM4_IM_LOAD:
-@@ -239,6 +241,7 @@ bool CommandProcessor::D3dDrawType3(memory::RingBuffer* reader, uint32_t packet,
-           return false;
-         }
-         ++w.stats.skipped_packets;
-+        ++d3d_draw_skipped_;
-         reader->AdvanceRead(count * sizeof(uint32_t));
-         return true;
-       }
-@@ -274,6 +277,7 @@ bool CommandProcessor::D3dDrawType3(memory::RingBuffer* reader, uint32_t packet,
-         return false;
-       }
-       ++w.stats.skipped_packets;
-+      ++d3d_draw_skipped_;
-       reader->AdvanceRead(count * sizeof(uint32_t));
-       return true;
-     }
-@@ -419,6 +423,7 @@ void CommandProcessor::D3dDrawIssue(const d3d_draw::Description& description, ui
-   record.initiator = initiator.value;
-   record.fused_registers = 0;
-   record.opcode_name = "D3D_DRAW";
-+  record.tiling_pass = TilingPassOfSelect();
-   PacketWriteRegister(XE_GPU_REG_VGT_DRAW_INITIATOR, initiator.value);
-   if (description.flags & d3d_draw::kFlagAutoIndex) {
-     // As PM4_DRAW_INDX with kAutoIndex: only the initiator is written.
-@@ -453,6 +458,9 @@ void CommandProcessor::D3dDrawIssue(const d3d_draw::Description& description, ui
-   words.resize(offset + 1 + kDrawRecordWords);
-   words[offset] = kRecordDraw;
-   std::memcpy(words.data() + offset + 1, &record, sizeof(record));
-+  if (decoder_capture_hook_) [[unlikely]] {
-+    OnDecoderDrawRecorded();
-+  }
-   if (++record_batch_draws_ >= 32) {
-     PublishRecordBatch();
-   }
-@@ -482,6 +490,7 @@ void CommandProcessor::D3dSliceMarker(uint32_t offset, uint32_t id_mode) {
-     if (d3d_skipped_loads_pending_) FlushSkippedShaderLoads();
-     D3dDrawIssue(*description, description->packet);
-     ++w.stats.slice_drawn;
-+    ++d3d_draw_slice_drawn_;
-     if (description->flags & d3d_draw::kFlagAutoIndex) ++w.stats.slice_auto_index;
-     return;
-   }
 diff --git a/src/kernel/xam/xam_misc.cpp b/src/kernel/xam/xam_misc.cpp
-index 5d3bcbb6..3be9fc96 100644
+index 696eed59..9f0197aa 100644
 --- a/src/kernel/xam/xam_misc.cpp
 +++ b/src/kernel/xam/xam_misc.cpp
-@@ -790,7 +790,7 @@ REX_HOOK_RAW(__imp__XamXStudioRequest) {
+@@ -812,7 +812,7 @@ REX_HOOK_RAW(__imp__XamXStudioRequest) {
    const uint32_t data_ptr = ctx.r4.u32;
    if (ShouldTraceXStudioRequest(request)) {
      if (data_ptr) {
@@ -1580,7 +678,7 @@ index 5d3bcbb6..3be9fc96 100644
            "M4_TRACE xstudio.request id={} data={:08X} lr={:08X} "
            "words={:08X},{:08X},{:08X},{:08X}",
 diff --git a/src/system/xmemory.cpp b/src/system/xmemory.cpp
-index 9b7b913f..b1f907de 100644
+index bc586f78..c7e73d93 100644
 --- a/src/system/xmemory.cpp
 +++ b/src/system/xmemory.cpp
 @@ -21,6 +21,10 @@
@@ -1594,7 +692,16 @@ index 9b7b913f..b1f907de 100644
  #include <fmt/format.h>
  
  #include <rex/assert.h>
-@@ -137,13 +141,17 @@ Memory::~Memory() {
+@@ -62,7 +66,7 @@ REXCVAR_DEFINE_BOOL(memory_physical_one_lock, true, "Memory",
+                     "update parent and base under one lock")
+     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+ 
+-#if REX_PLATFORM_SWITCH
++#if REX_PLATFORM_SWITCH && !REX_PLATFORM_SWITCH2
+ extern "C" bool RexGmIsMapped(uint64_t window_address);
+ #endif
+ 
+@@ -154,13 +158,17 @@ Memory::~Memory() {
      mapping_base_ = nullptr;
      mapping_ = rex::memory::kFileMappingHandleInvalid;
    }
@@ -1613,7 +720,7 @@ index 9b7b913f..b1f907de 100644
  extern "C" bool (*g_rex_hot_read_hook)(uint64_t host_address);
  namespace {
  Memory* g_hot_read_memory = nullptr;
-@@ -172,6 +180,24 @@ u8* g_store_cards = nullptr;  // sa2-nx (2026-10-20, banjo-nx): the store cards
+@@ -189,6 +197,24 @@ u8* g_store_cards = nullptr;  // sa2-nx (2026-10-20, banjo-nx): the store cards
  bool Memory::Initialize() {
    file_name_ = fmt::format("xenia_memory_{}", chrono::Clock::QueryHostTickCount());
  
@@ -1638,7 +745,7 @@ index 9b7b913f..b1f907de 100644
    // Create main page file-backed mapping. This is all reserved but
    // uncommitted (so it shouldn't expand page file).
    // Round up to allocation granularity to accommodate platforms with large pages.
-@@ -249,6 +275,9 @@ bool Memory::Initialize() {
+@@ -266,6 +292,9 @@ bool Memory::Initialize() {
  #endif
    virtual_membase_ = mapping_base_;
    physical_membase_ = mapping_base_ + 0x100000000ull;
@@ -1648,7 +755,7 @@ index 9b7b913f..b1f907de 100644
  
    REXSYS_INFO("Guest memory arena mapped: virtual base 0x{:016X}, physical base 0x{:016X}",
                reinterpret_cast<uintptr_t>(virtual_membase_),
-@@ -269,9 +298,9 @@ bool Memory::Initialize() {
+@@ -286,9 +315,9 @@ bool Memory::Initialize() {
                               0x20000000, 4096);
    heaps_.vA0000000.Initialize(this, virtual_membase_, memory::HeapType::kGuestPhysical, 0xA0000000,
                                0x20000000, 64 * 1024, &heaps_.physical);
@@ -1660,7 +767,7 @@ index 9b7b913f..b1f907de 100644
                                0x1FD00000, 4096, &heaps_.physical);
  
    // Protect the first and last 64kb of memory.
-@@ -535,6 +564,14 @@ VirtualHeap* Memory::GetPhysicalHeap() {
+@@ -552,6 +581,14 @@ VirtualHeap* Memory::GetPhysicalHeap() {
  uint32_t Memory::HostToGuestVirtual(const void* host_address) const {
    size_t virtual_address =
        reinterpret_cast<size_t>(host_address) - reinterpret_cast<size_t>(virtual_membase_);
@@ -1675,7 +782,7 @@ index 9b7b913f..b1f907de 100644
    uint32_t vE0000000_host_offset = heaps_.vE0000000.host_address_offset();
    size_t vE0000000_host_base = size_t(heaps_.vE0000000.heap_base()) + vE0000000_host_offset;
    if (virtual_address >= vE0000000_host_base &&
-@@ -658,7 +695,9 @@ runtime::MMIORange* Memory::LookupVirtualMappedRange(uint32_t virtual_address) {
+@@ -675,7 +712,9 @@ runtime::MMIORange* Memory::LookupVirtualMappedRange(uint32_t virtual_address) {
  }
  
  #if REX_PLATFORM_SWITCH
@@ -1685,7 +792,7 @@ index 9b7b913f..b1f907de 100644
  
  namespace {
  /*
-@@ -671,8 +710,13 @@ namespace {
+@@ -688,8 +727,13 @@ namespace {
   * report itself can never fault on a watched or not yet faulted-in page.
   */
  bool ReadGuest32(uint8_t* virtual_membase, uint32_t address, uint32_t* out) {
@@ -1699,7 +806,16 @@ index 9b7b913f..b1f907de 100644
    if (!p) {
      return false;
    }
-@@ -976,6 +1020,15 @@ void Memory::EnablePhysicalMemoryAccessCallbacks(uint32_t physical_address, uint
+@@ -891,7 +935,7 @@ bool Memory::AccessViolationCallback(std::unique_lock<std::recursive_mutex> glob
+         }
+       }
+     }
+-#if REX_PLATFORM_SWITCH
++#if REX_PLATFORM_SWITCH && !REX_PLATFORM_SWITCH2
+     // On Switch, RexGmProtect(..., kReadWrite) returns true when a page has no logical
+     // protection entry even if its chunk failed to map into this view (e.g. 0xD401).
+     // Never claim recovery on an unmapped view page or the faulting store loops forever.
+@@ -1001,6 +1045,15 @@ void Memory::EnablePhysicalMemoryAccessCallbacks(uint32_t physical_address, uint
                                                   bool enable_invalidation_notifications,
                                                   bool enable_data_providers,
                                                   bool enable_access_notifications) {
@@ -1715,7 +831,16 @@ index 9b7b913f..b1f907de 100644
    heaps_.vA0000000.EnableAccessCallbacks(physical_address, length,
                                           enable_invalidation_notifications, enable_data_providers,
                                           enable_access_notifications);
-@@ -2241,7 +2294,7 @@ void PhysicalHeap::Initialize(memory::Memory* memory, uint8_t* membase, HeapType
+@@ -2315,7 +2368,7 @@ void VirtualHeap::Initialize(memory::Memory* memory, uint8_t* membase, HeapType
+ 
+ extern "C" uint32_t rex_physical_host_offset_e0 = 0;
+ 
+-#if REX_PLATFORM_SWITCH
++#if REX_PLATFORM_SWITCH && !REX_PLATFORM_SWITCH2
+ extern "C" bool RexGmIsMapped(uint64_t window_address);
+ #endif
+ 
+@@ -2336,7 +2389,7 @@ void PhysicalHeap::Initialize(memory::Memory* memory, uint8_t* membase, HeapType
      host_address_offset = 0;
    }
    if (heap_base >= 0xE0000000) {
@@ -1724,36 +849,14 @@ index 9b7b913f..b1f907de 100644
      // The generated code compiles REX_PHYS_HOST_OFFSET as 0 on the Switch (pch_h.inja).
      if (host_address_offset != 0) {
        REX_FATAL("physical heap needs host offset {:#x}; the generated code assumes 0", host_address_offset);
-diff --git a/src/ui/imgui_drawer.cpp b/src/ui/imgui_drawer.cpp
-index f346bd58..4899bbb2 100644
---- a/src/ui/imgui_drawer.cpp
-+++ b/src/ui/imgui_drawer.cpp
-@@ -9,6 +9,7 @@
-  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
-  */
- 
-+#include <algorithm>
- #include <cfloat>
- #include <cstring>
- #include <filesystem>
-@@ -480,7 +481,8 @@ void ImGuiDrawer::Draw(UIDrawContext& ui_draw_context) {
-   if (!dialogs_.empty()) {
-     // Repaint (and handle input) continuously if still active. In detached mode
-     // there is no presenter; the app drives repaint via its own present loop.
--    if (presenter_) {
-+    if (presenter_ && std::any_of(dialogs_.begin(), dialogs_.end(),
-+                                  [](const ImGuiDialog* dialog) { return dialog->RepaintsContinuously(); })) {
-       presenter_->RequestUIPaintFromUIThread();
-     }
-   }
 diff --git a/src/ui/presenter.cpp b/src/ui/presenter.cpp
-index 4e66e592..08382378 100644
+index 4abc5246..7041091c 100644
 --- a/src/ui/presenter.cpp
 +++ b/src/ui/presenter.cpp
-@@ -1661,8 +1661,13 @@ Presenter::PaintResult Presenter::PaintAndPresent(bool execute_ui_drawers) {
-   const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                              now.time_since_epoch())
-                              .count();
+@@ -1701,8 +1701,13 @@ Presenter::PaintResult Presenter::PaintAndPresent(bool execute_ui_drawers) {
+         execute_ui_drawers && now_ns - last_refresh_change_ns_ >= kStalledTitleNs;
+     if (!erase_overlay && !repaint_stalled) return PaintResult::kNotPresented;
+   }
 -  const auto pacing = presentation_deadline_scheduler_.Plan(
 -      now_ns, uint32_t(REXCVAR_GET(host_present_fps_limit)));
 +  uint32_t present_fps_limit = uint32_t(REXCVAR_GET(host_present_fps_limit));
@@ -1879,109 +982,3 @@ index d7b26428..cba1710e 100644
    const bool docked =
        rex::ui::switch_saltynx::BaseMode(appletGetOperationMode() == AppletOperationMode_Console);
    s32 width = 0;
-diff --git a/thirdparty/CMakeLists.txt b/thirdparty/CMakeLists.txt
-index d77bc33d..9676caad 100644
---- a/thirdparty/CMakeLists.txt
-+++ b/thirdparty/CMakeLists.txt
-@@ -588,6 +588,9 @@ if(IS_ARM64)
-     )
- endif()
- 
-+if(REXGLUE_PLATFORM_SWITCH2)
-+    target_include_directories(libavutil BEFORE PRIVATE "${FFMPEG_OVERLAY_SRC_DIR}/switch")  # its config.h
-+endif()
- target_include_directories(libavutil
-     PUBLIC
-         $<BUILD_INTERFACE:${FFMPEG_DIR}>
-@@ -784,6 +787,9 @@ if(IS_ARM64)
- endif()
- 
- target_include_directories(libavcodec BEFORE PRIVATE "${FFMPEG_OVERLAY_BUILD_DIR}")
-+if(REXGLUE_PLATFORM_SWITCH2)
-+    target_include_directories(libavcodec BEFORE PRIVATE "${FFMPEG_OVERLAY_SRC_DIR}/switch")
-+endif()
- 
- target_include_directories(libavcodec
-     PUBLIC
-diff --git a/thirdparty/ffmpeg-overlay/switch/config.h b/thirdparty/ffmpeg-overlay/switch/config.h
-new file mode 100644
-index 00000000..ade420a7
---- /dev/null
-+++ b/thirdparty/ffmpeg-overlay/switch/config.h
-@@ -0,0 +1,76 @@
-+/* FFmpeg's config for Horizon (Switch and Switch 2: devkitA64's newlib with libnx or libounce). FFmpeg's own config.h
-+ * picks one by the system's macros and has none for it: this folder comes before FFmpeg's on the include path
-+ * (../../CMakeLists.txt). It is the Linux ARM64 one, without what newlib does not have, and with WMV3 (FH1's movies). */
-+#ifndef REX_FFMPEG_CONFIG_SWITCH_H
-+#define REX_FFMPEG_CONFIG_SWITCH_H
-+
-+#include "config_linux_aarch64.h"
-+
-+#undef HAVE_ARC4RANDOM
-+#define HAVE_ARC4RANDOM 0
-+#undef HAVE_GETRUSAGE
-+#define HAVE_GETRUSAGE 0
-+#undef HAVE_LINUX_PERF_EVENT_H
-+#define HAVE_LINUX_PERF_EVENT_H 0
-+#undef HAVE_MMAP
-+#define HAVE_MMAP 0
-+#undef HAVE_MPROTECT
-+#define HAVE_MPROTECT 0
-+#undef HAVE_SCHED_GETAFFINITY
-+#define HAVE_SCHED_GETAFFINITY 0
-+#undef HAVE_STRUCT_RUSAGE_RU_MAXRSS
-+#define HAVE_STRUCT_RUSAGE_RU_MAXRSS 0
-+#undef HAVE_SYSCONF
-+#define HAVE_SYSCONF 0
-+#undef HAVE_SYS_RESOURCE_H
-+#define HAVE_SYS_RESOURCE_H 0
-+#undef HAVE_SYS_UN_H
-+#define HAVE_SYS_UN_H 0
-+#undef HAVE_TERMIOS_H
-+#define HAVE_TERMIOS_H 0
-+
-+/* wmv3_decoder and what configure selects for it. */
-+#undef CONFIG_WMV3_DECODER
-+#define CONFIG_WMV3_DECODER 1
-+#undef CONFIG_VC1_DECODER
-+#define CONFIG_VC1_DECODER 1
-+#undef CONFIG_VC1DSP
-+#define CONFIG_VC1DSP 1
-+#undef CONFIG_H263_DECODER
-+#define CONFIG_H263_DECODER 1
-+#undef CONFIG_H263_PARSER
-+#define CONFIG_H263_PARSER 1
-+#undef CONFIG_H263DSP
-+#define CONFIG_H263DSP 1
-+#undef CONFIG_MPEGVIDEO
-+#define CONFIG_MPEGVIDEO 1
-+#undef CONFIG_MPEG_ER
-+#define CONFIG_MPEG_ER 1
-+#undef CONFIG_ERROR_RESILIENCE
-+#define CONFIG_ERROR_RESILIENCE 1
-+#undef CONFIG_INTRAX8
-+#define CONFIG_INTRAX8 1
-+#undef CONFIG_BLOCKDSP
-+#define CONFIG_BLOCKDSP 1
-+#undef CONFIG_FDCTDSP
-+#define CONFIG_FDCTDSP 1
-+#undef CONFIG_IDCTDSP
-+#define CONFIG_IDCTDSP 1
-+#undef CONFIG_PIXBLOCKDSP
-+#define CONFIG_PIXBLOCKDSP 1
-+#undef CONFIG_ME_CMP
-+#define CONFIG_ME_CMP 1
-+#undef CONFIG_VIDEODSP
-+#define CONFIG_VIDEODSP 1
-+#undef CONFIG_HPELDSP
-+#define CONFIG_HPELDSP 1
-+#undef CONFIG_QPELDSP
-+#define CONFIG_QPELDSP 1
-+#undef CONFIG_H264CHROMA
-+#define CONFIG_H264CHROMA 1
-+#undef CONFIG_H264QPEL
-+#define CONFIG_H264QPEL 1
-+#undef CONFIG_STARTCODE
-+#define CONFIG_STARTCODE 1
-+
-+#endif

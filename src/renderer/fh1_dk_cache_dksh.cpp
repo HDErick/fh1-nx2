@@ -49,7 +49,7 @@ std::string IdCompilador() {
   // compiler does not start it).
   return "uam2rt 1.0.0 (Mesa 26.3.1 NAK); NAK_DEBUG=nougpr; GLSL revision " + std::to_string(kRevisionGlsl);
 #else
-  return "uam 1.1.0 + SwitchWakerHD 2d147aa (patches 1-7); SPIRV-Cross vulkan-sdk-1.4.363.0; GLSL revision " +
+  return "uam 1.1.0 + SwitchWakerHD 2d147aa (patches 1-19 + W7); SPIRV-Cross vulkan-sdk-1.4.363.0; GLSL revision " +
          std::to_string(kRevisionGlsl);
 #endif
 }

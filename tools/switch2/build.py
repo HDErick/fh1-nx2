@@ -27,7 +27,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 HERE = ROOT / 'tools' / 'switch2'
 OUT = ROOT / 'out' / 'switch2'
 SDK_URL = 'https://github.com/KazekiKitten/shiftglue-sdk'
-SDK_COMMIT = '85384aa214a0915ef701c84e253d8641b162e020'
+SDK_COMMIT = 'a14a4cd9cbcfa106480be3de75c10b9982362b68'
 SDK_PATCH = ROOT / 'patches' / 'shiftglue-sdk-switch2.patch'
 STEPS = ['sdk', 'generator', 'codegen', 'shaders', 'configure', 'build', 'package']
 
@@ -81,6 +81,9 @@ def step_sdk(a):
         run(['git', '-C', sdk, 'checkout', '-B', 'fh1-nx2', SDK_COMMIT])
         run(['git', '-C', sdk, 'submodule', 'update', '--init', '--depth', '1', '--jobs', '8'])
     run([sys.executable, HERE / 'materialize_symlinks.py', sdk])
+    if not (sdk / 'thirdparty/FFmpeg/config_switch_aarch64.h').exists():
+        run(['git', '-C', sdk / 'thirdparty/FFmpeg', 'apply', '--whitespace=nowarn',
+             sdk / 'patches/ffmpeg-0604b46-switch.patch'])
     if (sdk / 'src/core/memory_switch2.cpp').exists():
         print('the SDK has the Switch 2 patch already')
     else:

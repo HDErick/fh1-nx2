@@ -1,11 +1,13 @@
-// The helpers this port adds to the SDK (rex/ppc/fma_single.h, memcalls.h, float_be.h, vec_lane.h, vec_batch1.h) against the forms the
-// code generator writes. Built for the Switch 2's CPU and run in Unicorn by run_ppc_forms_test.py. Returns the number of
+// The SDK's exact forms of PPC instructions (rex/ppc) against the ones the code generator writes, and where the ones that
+// compute host addresses themselves read on the Switch 2 (one copy of physical memory). Built for the Switch 2's CPU and run in Unicorn by run_ppc_forms_test.py. Returns the number of
 // differences; g_first holds the first one's test, inputs and results.
+#include <rex/ppc/byte_loops.h>
 #include <rex/ppc/float_be.h>
 #include <rex/ppc/fma_single.h>
 #include <rex/ppc/memcalls.h>
 #include <rex/ppc/vec_batch1.h>
 #include <rex/ppc/vec_lane.h>
+#include <rex/ppc/vec_unaligned_loads.h>
 
 extern "C" uint64_t g_first[8], g_checks;
 uint64_t g_first[8], g_checks;
@@ -60,6 +62,40 @@ void CheckCopy() {
     Check(17, bad, 0, N, uint64_t(int64_t(distance)));
   }
 }
+// 0xC0000000 and 0xE0000000 (which starts one page late) are views of 0xA0000000's memory.
+void CheckAddresses() {
+  static const uint32_t kEa[] = {0x10000,    0x82000000, 0x9FFFFFFF, 0xA0000000, 0xBFFFFFFF,
+                                 0xC0000000, 0xC0001234, 0xDFFFFFFF, 0xE0000000, 0xE0001000, 0xFFCFFFFF};
+  const auto* base = reinterpret_cast<const uint8_t*>(0x1000000000ull);
+  for (const uint32_t ea : kEa) {
+    const uint64_t want = ea >= 0xE0000000 ? uint64_t(ea) - 0x40000000 + 0x1000 : ea >= 0xC0000000 ? ea - 0x20000000 : ea;
+    Check(18, uint64_t(rex::ppc::VecHost(base, ea) - base), want, ea);
+    Check(19, uint64_t(rex::ppc::ByteHost(base, ea) - base), want, ea);
+  }
+}
+// The loads and loops themselves, through the 0xC0000000 view.
+void CheckTextLoops() {
+  alignas(4096) static uint8_t page[8192];
+  const uint32_t ea = 0xC0000000;
+  const uint8_t* base = page - 0xA0000000ull;
+  for (uint32_t n = 0; n < 2000; ++n) {
+    const uint32_t a = uint32_t(Random() % 3000), b = 4096 + uint32_t(Random() % 3000), same = uint32_t(Random() % 60);
+    for (uint32_t i = 0; i < 80; ++i) page[a + i] = page[b + i] = uint8_t(1 + Random() % 255);
+    page[b + same] = uint8_t(page[a + same] ^ 1);
+    Check(20, rex::ppc::SkipEqualText(base, ea + a, ea + b), same, a, b);
+    Check(21, rex::ppc::SkipEqualBytes(base, ea + a, ea + b, 80), same, a, b);
+    page[a + same] = 0;
+    Check(22, rex::ppc::SkipText(base, ea + a), same, a);
+    uint8_t got[16];
+    simde_mm_storeu_si128(reinterpret_cast<simde__m128i*>(got), rex::ppc::LoadBlockUnaligned(base, ea + a));
+    for (uint32_t i = 0; i < 16; ++i) Check(23, got[i], page[a + i], a, i);
+    const uint32_t w = a & ~3u;
+    uint32_t lanes[4];
+    simde_mm_storeu_si128(reinterpret_cast<simde__m128i*>(lanes), rex::ppc::LoadWordSplat(base, ea + w));
+    for (const uint32_t lane : lanes)
+      Check(24, lane, uint32_t(page[w]) << 24 | page[w + 1] << 16 | page[w + 2] << 8 | page[w + 3], w);
+  }
+}
 }  // namespace
 
 extern "C" uint64_t run_tests() {
@@ -69,10 +105,6 @@ extern "C" uint64_t run_tests() {
                  c = Single(k == 99999 ? k : k / 196);
     Check(1, D(rex::ppc::FmaddsSingleKnown(a, b, c)), D(OnceRounded(a, b, c)), D(a), D(b), D(c));
     Check(2, D(rex::ppc::FmaddsSingle(a, b, c)), D(OnceRounded(a, b, c)), D(a), D(b), D(c));
-    Check(3, D(rex::ppc::AddSingleKnown(a, b)), D(double(float(a + b))), D(a), D(b));
-    Check(4, D(rex::ppc::SubSingleKnown(a, b)), D(double(float(a - b))), D(a), D(b));
-    Check(5, D(rex::ppc::MulSingleKnown(a, b)), D(double(float(a * b))), D(a), D(b));
-    Check(6, D(rex::ppc::DivSingleKnown(a, b)), D(double(float(a / b))), D(a), D(b));
     const double w = a * 1.0000000001;  // not a single: the double form
     if (!rex::ppc::IsExactSingle(w)) {
       Check(7, D(rex::ppc::FmaddsSingle(w, b, c)), D(double(float(__builtin_fma(w, b, c)))), D(w), D(b), D(c));
@@ -86,6 +118,9 @@ extern "C" uint64_t run_tests() {
     Check(8, __builtin_bit_cast(uint64_t, rex::ppc::DoubleFromBigEndian(bytes + 1)), big, big);
     rex::ppc::FloatToBigEndian(bytes + 1, __builtin_bit_cast(float, x[0]));
     Check(9, uint32_t(bytes[1]) << 24 | bytes[2] << 16 | bytes[3] << 8 | bytes[4], x[0], x[0]);
+    rex::ppc::DoubleToBigEndian(bytes + 1, __builtin_bit_cast(double, big));
+    Check(3, __builtin_bit_cast(uint64_t, rex::ppc::DoubleFromBigEndian(bytes + 1)), big, big);
+    Check(4, __builtin_bit_cast(uint32_t, rex::ppc::FloatFromBigEndian(bytes + 1)), uint32_t(big >> 32), big);
     uint16_t h[8];
     __builtin_memcpy(h, x, 16);
     for (uint32_t j = 0; j < 8; ++j) {
@@ -114,6 +149,8 @@ extern "C" uint64_t run_tests() {
     fixed.operator()<15>();
     fixed.operator()<31>();
   }
+  CheckAddresses();
+  CheckTextLoops();
   CheckCopy<5>();
   CheckCopy<31>();
   CheckCopy<64>();
