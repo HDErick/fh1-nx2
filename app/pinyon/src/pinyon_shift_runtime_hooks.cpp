@@ -7478,7 +7478,9 @@ void PinyonShiftWaitForRenderSync() {
     return;
   }
   double target_ms = 33.333333;
-  if (limite == "60" || limite == "unlimited") {
+  if (limite == "60" || limite == "120" || limite == "unlimited") {
+    // 60 also for the caps over it. This is what "behind" is measured against, not a pace: with 120 here every race frame
+    // counted as late, the main and render threads took turns, and races fell from 56 to about 42 FPS (console log).
     target_ms = 16.666667;
   } else if (limite == "20") {
     target_ms = 50.0;

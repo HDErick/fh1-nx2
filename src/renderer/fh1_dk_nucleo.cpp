@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -943,7 +944,46 @@ void Presentacion::Destruir() {
 
 int Presentacion::Adquirir() { return disp_->Adquirir(cadena_); }
 
-void Presentacion::Presentar(int imagen) { disp_->Presentar(cadena_, imagen); }
+namespace {
+std::atomic<uint32_t> g_hz_pantalla{60};
+
+#if defined(__SWITCH2__)
+// After a present, on the thread that made it. The system changes the mode some time after the request, on docking, and
+// when it wants to: the interval libounce presents with follows it. The log says each change, with VRR's state.
+void MirarPantalla(NWindow* ventana) {
+  u16 numerador = 0, denominador = 0;
+  if (R_SUCCEEDED(nwindowGetPresentInterval(ventana, &numerador, &denominador)) && numerador && denominador) {
+    g_hz_pantalla.store(std::clamp<uint32_t>(denominador / numerador, 60, 120), std::memory_order_relaxed);
+  }
+  static uint64_t mirado_ns = 0;
+  static u32 hz_dicho = 0;
+  static bool vrr_dicho = false;
+  const uint64_t ahora = AhoraNs();
+  if (ahora - mirado_ns < 1'000'000'000ull) {
+    return;
+  }
+  mirado_ns = ahora;
+  Vi2Display* pantalla = nullptr;
+  u32 hz = 0;
+  bool vrr = false;
+  if (R_SUCCEEDED(nwindowGetVi2Display(ventana, &pantalla)) &&
+      R_SUCCEEDED(vi2QueryDisplayRefreshRate(pantalla, &hz, &vrr)) && (hz != hz_dicho || vrr != vrr_dicho)) {
+    hz_dicho = hz;
+    vrr_dicho = vrr;
+    Registro("[dk] the screen runs at %u Hz, variable refresh rate %s", hz, vrr ? "on" : "off");
+  }
+}
+#endif
+}  // namespace
+
+void Presentacion::Presentar(int imagen) {
+  disp_->Presentar(cadena_, imagen);
+#if defined(__SWITCH2__)
+  MirarPantalla(ventana_);
+#endif
+}
+
+uint32_t HzDePantalla() { return g_hz_pantalla.load(std::memory_order_relaxed); }
 
 void TamanoDePantalla(uint32_t& ancho, uint32_t& alto) {
 #if defined(__SWITCH2__)

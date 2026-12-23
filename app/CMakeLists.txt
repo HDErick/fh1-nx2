@@ -659,9 +659,9 @@ set(_fh1_nro_author "KazekiKitten")
 set(_fh1_nro_version "0.2.0")
 set(_fh1_nro_icon "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg")
 if(REXGLUE_PLATFORM_SWITCH2)
-    # A modified version, not the project's own release (NOTICE, TRADEMARK).
-    string(APPEND _fh1_nro_name " (unofficial Switch 2 build)")
-    set(_fh1_nro_author "Based on FH1-nx by KazekiKitten")
+    # A modified version, not the project's own release (NOTICE, TRADEMARK): the version's "-nx2", and the package's
+    # README.txt with the "Based on FH1-nx" notice.
+    set(_fh1_nro_author "KazekiKitten, HDErick")
     string(APPEND _fh1_nro_version "-nx2")
     # The builder's own icon (256x256 baseline JPEG), if there is one at the repository's root. Not part of the repo.
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../icon.jpg")

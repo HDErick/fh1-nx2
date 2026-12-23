@@ -1746,6 +1746,26 @@ index f346bd58..4899bbb2 100644
        presenter_->RequestUIPaintFromUIThread();
      }
    }
+diff --git a/src/ui/presenter.cpp b/src/ui/presenter.cpp
+index 4e66e592..08382378 100644
+--- a/src/ui/presenter.cpp
++++ b/src/ui/presenter.cpp
+@@ -1661,8 +1661,13 @@ Presenter::PaintResult Presenter::PaintAndPresent(bool execute_ui_drawers) {
+   const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                              now.time_since_epoch())
+                              .count();
+-  const auto pacing = presentation_deadline_scheduler_.Plan(
+-      now_ns, uint32_t(REXCVAR_GET(host_present_fps_limit)));
++  uint32_t present_fps_limit = uint32_t(REXCVAR_GET(host_present_fps_limit));
++#if REX_PLATFORM_SWITCH2
++  // Game frames come at the game's own pace (its FPS cap and vblanks) and the screen's refresh follows them: a fixed grid
++  // here held them at 60, on the thread that feeds the GPU. Only the UI's repaints need a limit.
++  if (!execute_ui_drawers) present_fps_limit = 0;
++#endif
++  const auto pacing = presentation_deadline_scheduler_.Plan(now_ns, present_fps_limit);
+   if (pacing.missed_deadlines) {
+     PROFILE_PRESENT_DEADLINE_MISS(int64_t(pacing.missed_deadlines));
+   }
 diff --git a/src/ui/runtime_switch.cpp b/src/ui/runtime_switch.cpp
 index c2c06139..0674ad6d 100644
 --- a/src/ui/runtime_switch.cpp

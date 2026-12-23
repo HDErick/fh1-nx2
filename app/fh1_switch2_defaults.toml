@@ -18,5 +18,7 @@ fh1_dk_tiled_cache = false
 
 # Always the game's own 1280x720. The menu (L + R + Minus) and fh1nx.toml can turn it on.
 fh1_dk_dr = false
+# From there to the 1920x1080 output: FSR 1, EASU and RCAS. The menu's UPSCALING row changes it live.
+fh1_upscale = "fsr_full"
 # With dynamic resolution off the game's motion blur would come back.
 fh1_motion_blur = false

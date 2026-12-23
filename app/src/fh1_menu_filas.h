@@ -31,6 +31,9 @@ inline constexpr std::array<Fila, 11> kRendimiento = {{
     {"FRAME RATE LIMIT",
      {{{"30", {{{"fh1_limite_fps", "\"30\""}}}},
        {"60", {{{"fh1_limite_fps", "\"60\""}}}},
+#if defined(__SWITCH2__)
+       {"120", {{{"fh1_limite_fps", "\"120\""}}}},
+#endif
        {"UNLIMITED", {{{"fh1_limite_fps", "\"unlimited\""}}}}}}},
     // RESOLUTION is not offered: nothing in the Switch build applies fh1_resolucion_interna (AplicarAjustesGraficos is
     // not called; fh1_ajustes_graficos.h).

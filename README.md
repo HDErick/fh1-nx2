@@ -86,7 +86,7 @@ ones you're most likely to want:
 
 | Setting | What it does |
 |---|---|
-| `fh1_limite_fps` | the FPS cap: `"30"` (default), `"60"` or `"unlimited"` |
+| `fh1_limite_fps` | the FPS cap: `"30"` (default), `"60"`, `"120"` or `"unlimited"` (the last two: up to the screen's refresh rate, 120 on the Switch 2's own screen) |
 | `fh1_switch_gpu_mhz` | the GPU in handheld mode: 460 (default, the console's official profile, not an overclock) or 0 for 307 MHz |
 | `fh1_antialiasing` | `"fxaa"` smooths jagged edges for a little GPU time |
 | `fh1_posproceso` | colour filters (film, sepia, noir, warm, cold, vivid, CRT, custom) |

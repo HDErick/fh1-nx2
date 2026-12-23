@@ -112,8 +112,8 @@ REXCVAR_DEFINE_BOOL(fh1_switch_relojes_reverse, false, "Graficos",
 // would round a 40 ms frame up to 50). Read every swap: it applies at once.
 REXCVAR_DEFINE_STRING(fh1_limite_fps, "30", "Graficos",
                       "FPS cap. 30 (default): FH1's own rate on the Xbox 360; holds the menus at 30. 60: up to 60. "
-                      "unlimited: no cap")
-    .allowed({"30", "60", "unlimited"});
+                      "120 and unlimited: up to the screen's refresh rate (60; 120 on the Switch 2's own screen)")
+    .allowed({"30", "60", "120", "unlimited"});
 
 /*
  * Pace fixed by hardware, not by software.
@@ -161,7 +161,8 @@ REXCVAR_DEFINE_STRING(fh1_antialiasing, "smaa", "Graficos",
 
 // Port 728 (renut-ultimate): output upscaler for dynamic resolution (<1.0x).
 REXCVAR_DEFINE_STRING(fh1_upscale, "sharpen", "Graficos",
-                      "Dynamic resolution upscaler (bypassed at 1.0x). sharpen (default): clamped 5-tap sharpen; "
+                      "Upscaler from the 3D image to the output: with dynamic resolution (bypassed at 1.0x), and always "
+                      "on the Switch 2 (1280x720 to 1920x1080). sharpen (default): clamped 5-tap sharpen; "
                       "bilinear: linear filter; fsr_lite: FSR 1 EASU (FP16 dk_h2op, no RCAS); fsr_full: FSR 1 EASU + "
                       "RCAS; nearest: nearest neighbour")
     .allowed({"bilinear", "sharpen", "fsr_lite", "fsr_full", "nearest"});

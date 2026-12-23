@@ -364,4 +364,8 @@ class Presentacion {
 // 1920x1080 docked, 1280x720 handheld (appletGetOperationMode). The game recreates the swapchain when it changes.
 void TamanoDePantalla(uint32_t& ancho, uint32_t& alto);
 
+// The screen's refresh rate as of the last present: 60, or 120 where the Switch 2 gives it (its own screen, not a 60 Hz
+// TV). Always 60 on the Switch 1.
+uint32_t HzDePantalla();
+
 }  // namespace fh1::deko

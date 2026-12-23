@@ -6,7 +6,8 @@ version, not an FH1-nx release: don't report its problems to the FH1-nx project.
 Based on FH1-nx (https://github.com/KazekiKitten/fh1-nx), licensed under the GNU GPL v3.
 
 > [!WARNING]
-> It has not run on a console yet. What has been checked, and what has not, is in [State](#state).
+> It runs on a console, but little of the game has been played on it. What has been checked, and what has not, is in
+> [State](#state).
 
 ## What differs from the Switch 1 build
 
@@ -18,7 +19,8 @@ Based on FH1-nx (https://github.com/KazekiKitten/fh1-nx), licensed under the GNU
 | Shader cache files | `shadercache_dksh.bin` | `shadercache_dksh_sw2.bin`: the machine code of one GPU is nothing to the other |
 | Guest memory | the 360's mirrored windows are mappings of the same memory | one copy; the mirrored addresses are folded onto it |
 | Write watches | page faults | none (`gpu_d3d_list_watch = 0`): display lists are compared at each run |
-| Output | 720p or 1080p | 1080p |
+| Output | 720p or 1080p | 1080p, upscaled from the game's 720p with FSR 1 (`fh1_upscale`) |
+| Frame rate | 30, 60 or no cap (a 60 Hz screen) | the same, and up to 120 with a variable refresh rate on the console's screen |
 | Resolution of the game | 1280x720, dynamic down to 960x540 | 1280x720; dynamic resolution and the game's motion blur are off by default |
 
 **Guest memory.** Homebrew on the Switch 2 can't map the same memory twice, nor resume after a CPU fault. The Xbox 360's
@@ -31,6 +33,16 @@ base by itself is a bug on the Switch 2 for any address above 0xC0000000.
 **Shaders.** NAK takes the same GLSL as uam but for `dk_h2op`, a built-in of uam: `src/renderer/fh1_dk_uam2_glsl.h` has it
 in GLSL. One difference remains: uam's products give 0 for 0 times anything, as the Xbox 360's do, and NAK's follow IEEE
 (0 times infinity is NaN). Black or flashing pixels in one material would be that.
+
+**Over 60 FPS.** `fh1_limite_fps` "120" and "unlimited" follow the screen (`HzDePantalla`, `fh1_dk_nucleo.cpp`): the
+swapchain asks for 120 Hz and a variable refresh rate, and the system decides. FH1 makes one frame every two guest vblanks,
+so the vblanks run at 240 Hz then. Two things held the game at 60 before, whatever the cap: the vblanks, always at 120 Hz,
+and the SDK presenter's own limiter (`host_present_fps_limit`), which now paces the settings menu's repaints only. The log
+says the screen's rate, and whether VRR is on, at each change (`the screen runs at`).
+
+**Upscaling.** The output pass paints a 1920x1080 image from the game's 1280x720 one, HUD included, so `fh1_upscale` (the
+menu's UPSCALING row) always acts; the default is `fsr_full`. On the Switch 1 it only acts under dynamic resolution. EASU
+has a second form of its arithmetic for this GPU (`EN_F32` in `fh1_dk_destinos.cpp`): plain floats, not `dk_h2op`'s halves.
 
 **The SDK.** `patches/shiftglue-sdk-switch2.patch` is for the public
 [shiftglue-sdk](https://github.com/KazekiKitten/shiftglue-sdk) at the commit named in `tools/switch2/build.py`. Besides the
@@ -92,12 +104,14 @@ Checked on the PC:
   symbols, no system call the console refuses, no read of the timer register that faults there);
 - all 10,116 ordinary shader variants compile with the console's compiler, and the renderer's own loader reads the cache
   they are in (`tools/switch2/tests/check_shader_cache.cpp`);
+- the output pass's shaders, which the console compiles itself, compile too
+  (`tools/switch2/tests/check_output_shaders.py`);
 - the added SDK helpers give the same results as the forms they replace, on an emulated CPU
   (`tools/switch2/tests/run_ppc_forms_test.py`).
 
 On a console (2026-12-22): it starts, plays and draws. The first run had a black picture: the renderer asked newlib's heap
 (`sbrk`, `mallinfo`) for room before making an image, and on the Switch 2 malloc is libounce's, which those say nothing
-of. Not looked at closely yet: glitches, long sessions, speed in heavy races. The newest `logs/fh1nx_NNN.log` has the
+of. Not looked at closely yet: glitches, long sessions, speed in heavy races, anything over 60 FPS. The newest `logs/fh1nx_NNN.log` has the
 frame times and any error.
 
 Not in this build: frame generation (its shaders are Maxwell's), the tiled cache (its sizes were measured for Maxwell),

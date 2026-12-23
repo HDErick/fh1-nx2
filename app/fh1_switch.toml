@@ -6,7 +6,9 @@
 # ---- Frame rate --------------------------------------------------------------------------------------------------
 
 # FPS cap. "30" is FH1's own rate on the Xbox 360 and keeps the pace even (the menus would otherwise run faster).
-#   "30" (default), "60", "unlimited"
+#   "30" (default), "60", "120", "unlimited"
+# "120" and "unlimited" go up to the screen's own refresh rate: 120 with a variable refresh rate on the Switch 2's screen,
+# 60 on a 60 Hz TV and on the Switch 1.
 #fh1_limite_fps = "30"
 
 # The cap's wait, precise (2026-11-21). A single sleep for the whole slot added the thread's wake latency to every frame
@@ -44,7 +46,8 @@
 # false disables it (saves ~1.65 ms GPU at native 720p).
 #fh1_motion_blur = true
 
-# Dynamic resolution upscaling (PERFORMANCE page, live):
+# Upscaling (PERFORMANCE page, live): of dynamic resolution's smaller image on the Switch 1; always, from 1280x720 to
+# 1920x1080, on the Switch 2, where the default is "fsr_full". fh1_fsr_sharpness: 0.0 is the sharpest, 2.0 the softest.
 #   "sharpen" (default), "bilinear", "fsr_lite" (FSR 1 EASU only), "fsr_full" (FSR 1 EASU + RCAS sharpening), "nearest"
 #fh1_upscale = "sharpen"
 #fh1_fsr_sharpness = 0.25
