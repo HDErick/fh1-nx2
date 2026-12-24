@@ -145,7 +145,7 @@
 # mixed into the 48 kHz audout stream with the game's sound; plays only in game (free roam, events, festival menus).
 #pinyon_shift_music = false
 
-# The folder (and its subfolders) your music plays from; empty: the "music" folder next to fh1nx.nro on the SD card
+# The folder (and its subfolders) your music plays from; empty: the "music" folder next to the NRO on the SD card
 # (default sdmc:/switch/fh1-nx/music). A path may be given with or without the "sdmc:" prefix.
 #pinyon_shift_music_folder = ""
 

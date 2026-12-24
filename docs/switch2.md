@@ -97,7 +97,8 @@ instructions with the ones the code generator writes, on the emulated CPU, and c
 ## Installing
 
 Copy `out/switch2/sdmc/switch/fh1-nx2` to `sdmc:/switch/`, and your extracted game to its `game_root/`. Start the homebrew
-menu with full memory (hold R while a game starts): the program needs far more than the album's share. The folder is the
+menu with full memory (hold R while a game starts) and run `fh1-nx2.nro`: the program needs far more than the album's
+share. (Older packages called it `fh1nx.nro`; delete that one.) The folder is the
 program's own: settings (`fh1nx.toml`), logs (`logs/fh1nx_NNN.log`) and caches are written in it.
 
 ## State

@@ -9,6 +9,7 @@
 #include "live.h"
 
 #include <rex/cvar.h>
+#include <rex/filesystem.h>
 #include <rex/logging.h>
 #include <rex/ppc/context.h>
 #include <rex/ppc/func.h>
@@ -133,7 +134,10 @@ void RelaunchSwitch() {
   forza::LiveShutdown();
   rex::FlushLogging();
 #if defined(__SWITCH__)
-  const std::string nro = (forza::DataDir() / "fh1nx.nro").string();
+  // The NRO this run was started from, whatever its name is (the Switch 2 package calls it fh1-nx2.nro).
+  std::filesystem::path self = rex::filesystem::GetExecutablePath();
+  if (self.extension() != ".nro") self = forza::DataDir() / "fh1nx.nro";
+  const std::string nro = self.string();
   const std::string arg = "\"" + nro + "\"";
   if (envHasNextLoad()) {
     const Result rc = envSetNextLoad(nro.c_str(), arg.c_str());

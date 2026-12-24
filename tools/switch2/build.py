@@ -187,12 +187,13 @@ def step_package(a):
     folder = OUT / 'sdmc/switch/fh1-nx2'
     folder.mkdir(parents=True, exist_ok=True)
     shaders = pathlib.Path(a.shaders)
-    for source, name in ((OUT / 'title/fh1nx.nro', 'fh1nx.nro'),
+    for source, name in ((OUT / 'title/fh1nx.nro', 'fh1-nx2.nro'),  # named as its folder
                          (OUT / 'shadercache_ampere.bin', 'shadercache_dksh_sw2.bin'),
                          (shaders / 'deko3d_glsl.bin', 'deko3d_glsl.bin'),
                          (shaders / 'fh1_shaders.nfsspv', 'fh1_shaders.nfsspv')):
         shutil.copy2(need(source, name), folder / name)
         print(f'{folder / name}: {(folder / name).stat().st_size:,} bytes')
+    (folder / 'fh1nx.nro').unlink(missing_ok=True)  # its name in earlier packages
     for name in ('LICENSE', 'NOTICE.md', 'TRADEMARK.md'):
         shutil.copy2(ROOT / name, folder / name)
     (folder / 'README.txt').write_text(
