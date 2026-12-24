@@ -2,8 +2,12 @@
 
 This is a **modified version** of FH1-nx that adds a native Nintendo Switch 2 build (drako3d renderer, shaders compiled
 for the Switch 2's GPU, built on Windows without WSL). It isn't an official FH1-nx release and the FH1-nx authors don't
-support it. **It hasn't run on a console yet.** See [docs/switch2.md](docs/switch2.md) for how it differs, how to build it
-and what has been checked. There are no downloads: the program is made from your own copy of the game.
+support it. It runs on a real Switch 2 and is still a work in progress. See [docs/switch2.md](docs/switch2.md) for how it
+differs, how to build it and what has been checked.
+
+**Downloads** go on this fork's [Releases](https://github.com/HDErick/fh1-nx2/releases) page: the program and the
+translated shaders, never the game's files. You need your own copy of the game (USA retail disc, MS-2505). The
+`README.txt` in the zip has the installation steps for the Switch 2.
 
 Based on FH1-nx (https://github.com/KazekiKitten/fh1-nx), licensed under the GNU GPL v3.
 
