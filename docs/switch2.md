@@ -9,6 +9,11 @@ Based on FH1-nx (https://github.com/KazekiKitten/fh1-nx), licensed under the GNU
 > It runs on a console, but little of the game has been played on it. What has been checked, and what has not, is in
 > [State](#state).
 
+- [What differs from the Switch 1 build](#what-differs-from-the-switch-1-build)
+- [Build guide](#build-guide)
+- [Installing](#installing)
+- [State](#state)
+
 ## What differs from the Switch 1 build
 
 | | Switch 1 | Switch 2 |
@@ -23,7 +28,8 @@ Based on FH1-nx (https://github.com/KazekiKitten/fh1-nx), licensed under the GNU
 | Output | 720p or 1080p | 1080p, upscaled from the game's 720p with FSR 1 (`fh1_upscale`) |
 | Frame rate | 30, 60 or no cap (a 60 Hz screen) | the same, and up to 120 with a variable refresh rate on the console's screen |
 | Resolution of the game | 1280x720, dynamic down to 960x540 | 1280x720; dynamic resolution and the game's motion blur are off by default |
-| Other defaults | in `app/fh1_switch_defaults.toml` | 60 FPS, SMAA, reflections every 2nd frame, the reduced AI car, AI physics and race detail (`app/fh1_switch2_defaults.toml`) |
+| Program | `fh1nx.nro` in `sdmc:/switch/fh1-nx/` | `fh1-nx2.nro` in `sdmc:/switch/fh1-nx2/` |
+| Other defaults | in `app/fh1_switch_defaults.toml` | 60 FPS, SMAA, reflections every 2nd frame, the reduced AI car, AI physics and race detail, tree shadows on, no FPS counter (`app/fh1_switch2_defaults.toml`) |
 
 **Guest memory.** Homebrew on the Switch 2 can't map the same memory twice, nor resume after a CPU fault. The Xbox 360's
 physical memory is visible at 0xA0000000, 0xC0000000 and 0xE0000000 (the last one 4 KB ahead); here only the first
@@ -55,71 +61,169 @@ reaches, it waited in every frame, and heavy races fell from 54 to 40 FPS (conso
 Switch 2 platform code, and the address folding in the headers that compute host addresses themselves
 (`rex/ppc/byte_loops.h`, `rex/ppc/vec_unaligned_loads.h`).
 
-## What you need
+## Build guide
 
-- Windows 10 or 11, Git for Windows, Python 3.11 or newer with `pip install unicorn xxhash`
-- Visual Studio 2022 Build Tools with the C++ workload (its CMake and Ninja are used) and LLVM 20 for Windows: they build
-  the code generator
-- MSYS2's ucrt64 `g++` with zstd: it builds the shader lister
-- devkitPro with devkitA64, the `switch-dev` packages, zlib and zstd for the Switch, and **libounce** in `libounce/`
-- [drako3d](https://github.com/ouncebrew/drako3d): its headers and `libdrako3d.a`
-- uam2rt: `include/uam2rt.h` and `lib/libuam2rt.a` (Mesa's compiler as a library for the Switch 2)
-- your own copy of the game, extracted (see [building.md](building.md)), and the shader package made from it
-  (`deko3d_glsl.bin`, `fh1_shaders.nfsspv`)
-- about 30 GB of disk, and 16 GB of memory for `--jobs 4`
+Everything runs on Windows, from PowerShell, through `tools/switch2/build.py`. A first build takes about an hour and a half
+on a 6-core Ryzen 5 7600X3D with 32 GB, most of it unattended; later ones take from seconds to 20 minutes.
 
 The game's files, the generated code, the shaders and the NRO are made from your copy of the game: none of them is in the
 repository, and none may be added to it.
 
-## Building
+### 1. Install the tools
 
-Give the paths as options or as `FH1_SW2_*` variables (`python tools/switch2/build.py --help`):
+- **Windows 10 or 11**, about 30 GB of disk, and 16 GB of memory at least.
+- **Git for Windows.** Its bash runs some of the steps.
+- **Python 3.11 or newer**, with `pip install unicorn xxhash`.
+- **Visual Studio 2022 Build Tools** with the C++ workload. Its CMake and Ninja are used.
+- **LLVM 20 for Windows.** With the Build Tools it builds the code generator; 20.1.8 is the one used here.
+- **MSYS2**, with `pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zstd` for the program that lists the shaders.
+  Found in `C:/msys64`; for another place, `--host-cxx`.
+- **devkitPro** in `C:/devkitPro` (or `--devkitpro`), with `pacman -S switch-dev switch-zlib switch-libzstd` in its own MSYS2
+  shell.
+- **libounce**, Switch 2 support for devkitPro. It has to end up in `C:/devkitPro/libounce`: from the
+  [ounce pacman repository](https://github.com/ouncebrew/pacman), or `make install` in
+  [its source](https://github.com/ouncebrew/libounce).
+
+### 2. Get the GPU libraries
+
+- **[drako3d](https://github.com/ouncebrew/drako3d).** `make` in a devkitPro shell, with
+  [drakotools](https://github.com/ouncebrew/drakotools)' `drakodef` and `drakomme` on the `PATH`, gives `lib/libdrako3d.a`. Use
+  the header and the library of the same checkout.
+- **uam2rt, the version of the Switch 2 Mesa SDK** (`mesa-26.3.1-switch2-horizon-sdk`): `include/uam2rt.h` and
+  `lib/libuam2rt.a` in its `opt/devkitpro/portlibs/switch2` folder.
+
+> [!IMPORTANT]
+> The `libuam2rt` that [ouncebrew/uam2](https://github.com/ouncebrew/uam2) builds has the same file names but another
+> interface: it takes SPIR-V only, and this program compiles GLSL. The right `uam2rt.h` declares `uam2rtCompileGlsl`. We know
+> of no public download of the Mesa SDK that has it, so this is the one part you may have trouble finding.
+
+### 3. Get your game's files
+
+- **The extracted disc** (USA, `MS-2505`): a folder with `default.xex`, `SpeechFacade_default.xex`,
+  `XMediaFacade_default.xex` and `media/`. `default.xex` must have the SHA-256 that [building.md](building.md) gives:
+
+  ```powershell
+  Get-FileHash D:/fh1/game_root/default.xex
+  ```
+
+- **The shader package**, a folder with `deko3d_glsl.bin` and `fh1_shaders.nfsspv`: the game's shaders translated to GLSL, the
+  same for both consoles. [shaders.md](shaders.md) has how they are made (on Linux). FH1-nx's releases have files of these
+  names too, but no Switch 2 build has been made from those. A Switch 1 `shadercache_dksh.bin` in the folder is optional: the
+  `shaders` step only reports how much of it the new list covers.
+
+### 4. Set the paths
+
+Clone this repository, open PowerShell in it, and give the paths as variables (or as options:
+`python tools/switch2/build.py --help`). They last until the window is closed:
 
 ```powershell
-$env:FH1_SW2_SDK = "D:/fh1/sdk"                     # cloned by the first step
+$env:FH1_SW2_SDK = "D:/fh1/sdk"                     # made by the first step
 $env:FH1_SW2_GAME = "D:/fh1/game_root"
 $env:FH1_SW2_SHADERS = "D:/fh1/shaders"
-$env:FH1_SW2_UAM2RT = "D:/fh1/uam2rt"
+$env:FH1_SW2_UAM2RT = "D:/fh1/mesa-26.3.1-switch2-horizon-sdk/opt/devkitpro/portlibs/switch2"
 $env:FH1_SW2_DRAKO3D_INCLUDE = "D:/fh1/drako3d/include"
 $env:FH1_SW2_DRAKO3D_LIBRARY = "D:/fh1/drako3d/lib/libdrako3d.a"
 $env:FH1_SW2_LLVM = "D:/fh1/llvm-20/bin"
-python tools/switch2/build.py all
 ```
 
-The steps can be run one at a time: `sdk`, `generator`, `codegen`, `shaders`, `configure`, `build`, `package`. The `shaders`
-step runs the Switch 2's own compiler library on the PC, in the Unicorn emulator, so the console finds the ordinary
-variants compiled. It stops and resumes where it was. The variants specialised with values from the game's draws are
-compiled by the console the first time each is drawn, and kept.
+An `icon.jpg` at the root of the repository (256x256, baseline JPEG) becomes the program's icon. It is optional, and git
+ignores it.
 
-`python tools/switch2/tests/run_ppc_forms_test.py --sdk <SDK>` compares the SDK's exact forms of the PowerPC
-instructions with the ones the code generator writes, on the emulated CPU, and checks the address folding in them.
+### 5. Build
+
+```powershell
+python tools/switch2/build.py all --jobs 5
+```
+
+`--jobs` is how many compilers run at once, and each can take 1 to 2 GB: use 4 with 16 GB of memory. The steps, which can
+also be given one or several at a time:
+
+| Step | What it does | Time here |
+| --- | --- | --- |
+| `sdk` | clones [shiftglue-sdk](https://github.com/KazekiKitten/shiftglue-sdk) and applies the Switch 2 patch | the download |
+| `generator` | builds the code generator, `rexglue.exe` | minutes |
+| `codegen` | translates the game to C++ in `generated/`, and optimises that code | 25 min |
+| `shaders` | compiles the 10,116 ordinary shaders for the Switch 2's GPU | 36 min, 8 at once (`--shader-jobs`) |
+| `configure` | configures `out/switch2/title` | seconds |
+| `build` | compiles and links `out/switch2/title/fh1nx.nro` | 25 min |
+| `package` | gathers the folder for the SD card | seconds |
+
+`shaders` runs the Switch 2's own compiler library on the PC, in the Unicorn emulator. If it is stopped, it goes on from where
+it was. The variants specialised with values from the game's draws are compiled by the console the first time each is drawn,
+and kept.
+
+### 6. Check the result
+
+```powershell
+python tools/switch2/check_binary.py out/switch2/title/fh1nx out/switch2/title/fh1nx.nro
+```
+
+It fails if the program has something the console would refuse. The other checks, for changes to the SDK's PowerPC forms and
+to the output pass's shaders:
+
+```powershell
+python tools/switch2/tests/run_ppc_forms_test.py --sdk $env:FH1_SW2_SDK
+python tools/switch2/tests/check_output_shaders.py --elf out/switch2/uam2emu/uam2emu.elf
+```
+
+The package is in `out/switch2/sdmc/switch/fh1-nx2`: see [Installing](#installing).
+
+### After a change
+
+| What changed | Steps to run |
+| --- | --- |
+| `app/`, `src/`, or the defaults (`app/fh1_switch2_defaults.toml`) | `build package` |
+| `config/rexglue/`, `tools/codegen_post.sh` or the scripts it runs | `codegen configure build package` |
+| the shader package, or uam2rt | `shaders build package` |
+| the SDK's sources | `build package`, and first `generator codegen configure` if the code generator changed |
+
+After changing the SDK, `python tools/switch2/export_sdk_patch.py <SDK>` writes the patch again. The `sdk` step does not
+update a checkout that has the patch already: after pulling a version of this repository with another `SDK_COMMIT` or patch,
+give `FH1_SW2_SDK` a new folder and run every step.
+
+### If it fails
+
+- **`... not found: (not set)`**: the variable or option in the message is missing. PowerShell forgets the variables when its
+  window closes.
+- **`uam2rtCompileGlsl` undeclared or undefined**: the other uam2rt. See step 2.
+- **The compiler is killed, or the PC runs out of memory**: a lower `--jobs`, then `build` again. What was compiled is kept.
+- **libounce not found**: `C:/devkitPro/libounce/switch.specs` has to exist.
 
 ## Installing
 
-Copy `out/switch2/sdmc/switch/fh1-nx2` to `sdmc:/switch/`, and your extracted game to its `game_root/`. Start the homebrew
-menu with full memory (hold R while a game starts) and run `fh1-nx2.nro`: the program needs far more than the album's
-share. (Older packages called it `fh1nx.nro`; delete that one.) The folder is the
-program's own: settings (`fh1nx.toml`), logs (`logs/fh1nx_NNN.log`) and caches are written in it.
+1. Copy `out/switch2/sdmc/switch/fh1-nx2` to `sdmc:/switch/`.
+2. Copy your extracted game to `sdmc:/switch/fh1-nx2/game_root/`.
+3. Start the homebrew menu with full memory (hold R while a game starts) and run `fh1-nx2.nro`. The album's share of memory is
+   far too small.
+
+To update, replace the NRO and the three shader files together. Packages before 2026-12-23 called the NRO `fh1nx.nro`: delete
+that one. Settings (`fh1nx.toml`), logs (`logs/fh1nx_NNN.log`) and caches are written in the same folder.
 
 ## State
 
-Checked on the PC:
+As of 2026-12-23, with FH1-nx's changes up to its commit `5d2c685` (v0.3.0 and performance waves 1 to 8).
 
-- the whole program compiles and links for the Switch 2 (`tools/switch2/check_binary.py` on the result: no undefined
-  symbols, no system call the console refuses, no read of the timer register that faults there);
+**On a console**, with the builds before that merge: it starts, plays and draws, with the screen at 120 Hz and a variable
+refresh rate. The menus ran at 120 FPS, and races between 40 and 56, with 14 to 15 ms of GPU work a frame.
+
+**On the PC**, with the current code:
+
+- the whole program compiles and links, and `check_binary.py` finds no undefined symbols, no system call the console refuses
+  and no read of the timer register that faults there;
 - all 10,116 ordinary shader variants compile with the console's compiler, and the renderer's own loader reads the cache
   they are in (`tools/switch2/tests/check_shader_cache.cpp`);
-- the output pass's shaders, which the console compiles itself, compile too
-  (`tools/switch2/tests/check_output_shaders.py`);
-- the SDK's instruction forms give the results of the ones they replace, on an emulated CPU
-  (`tools/switch2/tests/run_ppc_forms_test.py`).
+- the output pass's shaders, which the console compiles itself, compile too;
+- the SDK's instruction forms give the results of the ones they replace, on an emulated CPU.
 
-On a console (2026-12-22): it starts, plays and draws. The first run had a black picture: the renderer asked newlib's heap
-(`sbrk`, `mallinfo`) for room before making an image, and on the Switch 2 malloc is libounce's, which those say nothing
-of. On 2026-12-23 the console's screen ran at 120 Hz with a variable refresh rate and the menus at 120 FPS; races ran
-between 40 and 56, with 14 to 15 ms of GPU work a frame. Not looked at closely yet: glitches and long sessions. The
-newest `logs/fh1nx_NNN.log` has the frame times and any error.
+**Not checked on a console yet:**
 
-Not in this build: frame generation (its shaders are Maxwell's), the tiled cache (its sizes were measured for Maxwell),
+- the frame rates since the merge;
+- the route to the festival after resuming a save made during the opening's drive (`sub_828D8AB0` in
+  `app/src/fh1_guest_fixes.cpp`), and the game's restart with the NRO's new name;
+- glitches and long sessions, which nobody has looked at closely.
+
+The newest `logs/fh1nx_NNN.log` has the frame times and any error.
+
+**Not in this build:** frame generation (its shaders are Maxwell's), the tiled cache (its sizes were measured for Maxwell),
 the Switch 1's clock and SaltyNX handling, and link-time and profile-guided optimisation (`-D FH1_LTO=ON` is there, not
 tried).

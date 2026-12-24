@@ -11,7 +11,12 @@ translated shaders, never the game's files. You need your own copy of the game (
 
 Based on FH1-nx (https://github.com/KazekiKitten/fh1-nx), licensed under the GNU GPL v3.
 
-Everything below is FH1-nx's own README, about the original Switch version.
+## Building for the Switch 2
+
+The build runs natively on Windows, with one script (`tools/switch2/build.py`) and your own copy of the game. The
+[Switch 2 build guide](docs/switch2.md#build-guide) has the tools to install, the steps, and what to do when one fails.
+
+Everything below the line is FH1-nx's own README, about the original Switch version.
 
 ---
 
