@@ -29,7 +29,14 @@ Based on FH1-nx (https://github.com/KazekiKitten/fh1-nx), licensed under the GNU
 | Frame rate | 30, 60 or no cap (a 60 Hz screen) | the same, and up to 120 with a variable refresh rate on the console's screen |
 | Resolution of the game | 1280x720, dynamic down to 960x540 | 1280x720; dynamic resolution and the game's motion blur are off by default |
 | Program | `fh1nx.nro` in `sdmc:/switch/fh1-nx/` | `fh1-nx2.nro` in `sdmc:/switch/fh1-nx2/` |
-| Other defaults | in `app/fh1_switch_defaults.toml` | 60 FPS, SMAA, reflections every 2nd frame, the reduced AI car, AI physics and race detail, tree shadows on, no FPS counter (`app/fh1_switch2_defaults.toml`) |
+| Built-in settings | `app/fh1_switch_defaults.toml` | `app/fh1_switch2_defaults.toml`: 60 FPS, SMAA, reflections every 2nd frame, the reduced AI car, AI physics and race detail, tree shadows on, no FPS counter |
+| The player's `fh1nx.toml` | from `app/fh1_switch.toml` | from `app/fh1_switch2.toml` |
+
+**Settings.** The two consoles share no settings file. Each has its built-in values and its template of the player's
+`fh1nx.toml`, both complete by themselves, so a change to one console's never reaches the other. A setting that is added to
+`fh1_switch_defaults.toml` needs its Switch 2 value in `fh1_switch2_defaults.toml` too: configuring the Switch 2 build warns
+about each one that is missing. The settings menu's rows are one table (`app/src/fh1_menu_filas.h`), where the Switch 2 has a
+120 FPS choice and no frame generation. There are no Switch 2 settings for Title Update 4 yet, and configuring it stops.
 
 **Guest memory.** Homebrew on the Switch 2 can't map the same memory twice, nor resume after a CPU fault. The Xbox 360's
 physical memory is visible at 0xA0000000, 0xC0000000 and 0xE0000000 (the last one 4 KB ahead); here only the first
@@ -88,9 +95,9 @@ repository, and none may be added to it.
 
 - **[drako3d](https://github.com/ouncebrew/drako3d).** `make` in a devkitPro shell, with
   [drakotools](https://github.com/ouncebrew/drakotools)' `drakodef` and `drakomme` on the `PATH`, gives `lib/libdrako3d.a`. Use
-  the header and the library of the same checkout.
+  the header and the library of the same checkout; commit `1b8b4bb` is the one used here.
 - **uam2rt, the version of the Switch 2 Mesa SDK** (`mesa-26.3.1-switch2-horizon-sdk`): `include/uam2rt.h` and
-  `lib/libuam2rt.a` in its `opt/devkitpro/portlibs/switch2` folder.
+  `lib/libuam2rt.a` in its `opt/devkitpro/portlibs/switch2` folder. Nothing else of the SDK is used.
 
 > [!IMPORTANT]
 > The `libuam2rt` that [ouncebrew/uam2](https://github.com/ouncebrew/uam2) builds has the same file names but another
@@ -172,7 +179,7 @@ The package is in `out/switch2/sdmc/switch/fh1-nx2`: see [Installing](#installin
 
 | What changed | Steps to run |
 | --- | --- |
-| `app/`, `src/`, or the defaults (`app/fh1_switch2_defaults.toml`) | `build package` |
+| `app/`, `src/`, or the settings (`app/fh1_switch2_defaults.toml`, `app/fh1_switch2.toml`) | `build package` |
 | `config/rexglue/`, `tools/codegen_post.sh` or the scripts it runs | `codegen configure build package` |
 | the shader package, or uam2rt | `shaders build package` |
 | the SDK's sources | `build package`, and first `generator codegen configure` if the code generator changed |
